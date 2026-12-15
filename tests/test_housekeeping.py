@@ -8,6 +8,7 @@ could not decode, which killed subprocess's reader thread mid-download.
 """
 import os
 import subprocess
+import sys
 import time
 
 import imageio_ffmpeg
@@ -204,3 +205,67 @@ def test_silence_detection_reads_output_of_a_file_with_a_korean_title(tmp_path):
     pauses = YTPL._run_silencedetect(str(media), '-30dB', 0.8)
 
     assert len(pauses) == 1                   # the gap was found, output intact
+
+
+# --- checking a machine the program was not set up on ---------------------
+
+@pytest.mark.parametrize('older, newer', [
+    ('2026.07.04', '2026.08.19'),
+    ('2026.8.19', '2026.12.1'),
+    ('2025.12.8', '2026.1.29'),
+])
+def test_version_comparison(older, newer):
+    assert YTPL._version_tuple(older) < YTPL._version_tuple(newer)
+
+
+def test_an_unparsable_version_is_not_called_old():
+    """
+    An odd build must not be reported as too old on no evidence.
+    """
+    assert YTPL._version_tuple('some-dev-build') >= \
+        YTPL._version_tuple(YTPL.MIN_YTDLP_VERSION)
+
+
+def test_check_passes_on_a_working_machine(monkeypatch, capsys):
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
+
+    assert YTPL.check_environment() is True
+    assert 'Everything a download needs is here' in capsys.readouterr().out
+
+
+def test_check_reports_a_missing_solver(monkeypatch, capsys):
+    """
+    The single most likely difference between one machine and another: the
+    solver is a dependency added after the first machine was set up.
+    """
+    monkeypatch.setitem(sys.modules, 'yt_dlp_ejs', None)
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
+
+    assert YTPL.check_environment() is False
+    out = capsys.readouterr().out
+    assert 'yt-dlp-ejs  MISSING' in out
+    assert '403' in out
+    assert 'pip install -r requirements.txt' in out
+
+
+def test_check_reports_an_old_ytdlp(monkeypatch, capsys):
+    monkeypatch.setattr(YTPL.yt_dlp.version, '__version__', '2026.07.04')
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
+
+    assert YTPL.check_environment() is False
+    assert 'TOO OLD' in capsys.readouterr().out
+
+
+def test_check_reports_missing_node(monkeypatch, capsys):
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: False)
+
+    assert YTPL.check_environment() is False
+    out = capsys.readouterr().out
+    assert 'Node.js     MISSING' in out
+    assert 'nodejs.org' in out
+    assert 'install Node.js' in out
+
+
+def test_check_flag_exists():
+    assert YTPL.build_parser().parse_args(['--check']).check is True
+    assert YTPL.build_parser().parse_args([]).check is False

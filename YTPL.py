@@ -84,6 +84,10 @@ TEMP_PREFIX = 'ytpl_audio_'
 # between tracks is far quieter than the quietest music.
 DEFAULT_NOISE = '-40dB'
 
+# The oldest yt-dlp seen to work. 2026.07.04 answered HTTP 403 on every
+# single download, with the challenge solved and everything else in place.
+MIN_YTDLP_VERSION = '2026.08.19'
+
 # A piece longer than this is re-read at a lower pause threshold and, if that
 # finds nothing either, cut where no pause was. That last resort is for a mix
 # recorded as one unbroken stretch; a song is not that, and at the old 5 minutes
@@ -305,6 +309,88 @@ def free_space(path):
     except OSError as e:
         logger.debug(f"Could not read the free space on {probe}: {e}")
         return None
+
+
+def _version_tuple(text):
+    """
+    yt-dlp's '2026.08.19' as numbers, for comparing. Anything unparsable
+    compares as newest, so an odd build is never called out as too old.
+    """
+    parts = []
+    for piece in str(text).split('.'):
+        digits = ''.join(c for c in piece if c.isdigit())
+        if not digits:
+            return (9999,)
+        parts.append(int(digits))
+    return tuple(parts) or (9999,)
+
+
+def check_environment():
+    """
+    Report what this machine has and what a download needs, then say whether
+    anything essential is missing.
+
+    This exists for the machine the program was not set up on: the same URL
+    that downloads on one answers 403 on another, and the three things that
+    decide it - a current yt-dlp, the JS challenge solver, Node.js - are all
+    invisible until something fails.
+
+    Returns True when nothing essential is missing.
+    """
+    missing = []
+
+    _print(f"Python      {sys.version.split()[0]}  on {platform.platform()}")
+
+    version = yt_dlp.version.__version__
+    if _version_tuple(version) < _version_tuple(MIN_YTDLP_VERSION):
+        _print(f"yt-dlp      {version}  TOO OLD - {MIN_YTDLP_VERSION} or newer "
+               "is needed; older ones answer 403 on every download")
+        missing.append('yt-dlp')
+    else:
+        _print(f"yt-dlp      {version}  ok")
+
+    try:
+        import yt_dlp_ejs
+        _print(f"yt-dlp-ejs  {getattr(yt_dlp_ejs, '__version__', 'installed')}  ok")
+    except ImportError:
+        _print("yt-dlp-ejs  MISSING - YouTube's JS challenge cannot be solved, "
+               "which shows up as 403 on every download")
+        missing.append('yt-dlp-ejs')
+
+    if node_is_usable():
+        _print("Node.js     ok")
+    else:
+        _print("Node.js     MISSING or not answering - the challenge solver "
+               "needs it; get it from https://nodejs.org")
+        missing.append('Node.js')
+
+    try:
+        _print(f"ffmpeg      {imageio_ffmpeg.get_ffmpeg_version()}  ok")
+    except Exception as e:
+        _print(f"ffmpeg      MISSING ({e}) - pip install -U imageio-ffmpeg")
+        missing.append('ffmpeg')
+
+    space = free_space('.')
+    if space is not None:
+        _print(f"Disk        {format_size(space)} free here")
+
+    encoding = getattr(sys.stdout, 'encoding', None) or '?'
+    _print(f"Console     {encoding}" +
+           ("" if encoding.lower().replace('-', '') in ('utf8', 'cp65001')
+            else "  (titles in other alphabets will print as '?', which is "
+                 "harmless)"))
+
+    _print()
+    if missing:
+        _print("Missing: " + ", ".join(missing))
+        _print("Fix with:  pip install -r requirements.txt --upgrade"
+               + ("  (and install Node.js)" if 'Node.js' in missing else ""))
+    else:
+        _print("Everything a download needs is here.")
+
+    logger.info(f"Environment check: "
+                + ("missing " + ", ".join(missing) if missing else "all present"))
+    return not missing
 
 
 def clean_stale_temp_dirs(older_than_minutes=10):
@@ -1624,6 +1710,10 @@ def build_parser():
                         'instead of silence analysis')
     p.add_argument('--silence', dest='force_silence', action='store_true',
                    help='explicitly select silence analysis (the default mode)')
+    p.add_argument('--check', action='store_true',
+                   help='report what this machine has and what a download '
+                        'needs, then exit; run this first on a machine where '
+                        'downloads fail')
 
     g = p.add_argument_group('playlists')
     g.add_argument('--playlist', dest='playlist', action='store_true', default=None,
@@ -1782,6 +1872,9 @@ if __name__ == "__main__":
     except Exception as e:
         logger.error(f"FFmpeg not found. Install imageio-ffmpeg: pip install imageio-ffmpeg")
         exit(1)
+
+    if args.check:
+        exit(0 if check_environment() else 1)
 
     url = args.url or input("Enter YouTube video URL: ").strip()
     if not url:

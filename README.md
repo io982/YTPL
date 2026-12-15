@@ -105,6 +105,7 @@ Passing a URL as an argument runs the default mode without any questions.
 | `-d`, `--from-description` | force timestamps from chapters/description instead of silence analysis (aliases: `--desc`, `--chapters`) |
 | `-t`, `--timestamps 145,325` | your own cut points in seconds |
 | `--silence` | explicitly select the default mode |
+| `--check` | report what this machine has and what is missing, then exit |
 | `--playlist` | for a `list=` URL, take every track without asking |
 | `--no-playlist` | for a `list=` URL, take only the video it points at |
 | `--overwrite` | re-download playlist tracks that are already on disk |
@@ -313,6 +314,30 @@ test audio is generated locally with ffmpeg. It covers timestamp parsing, the
 silence algorithm (gaps, threshold lowering, hard splitting, short-piece
 merging), mode selection and the actual ffmpeg splitting.
 
+## Checking a machine
+
+The same URL downloads on one machine and fails on another, and the three
+things that decide it are invisible until something breaks. This says which:
+
+```bash
+python YTPL.py --check
+```
+
+```
+Python      3.13.1  on Windows-10-10.0.19045-SP0
+yt-dlp      2026.08.19  ok
+yt-dlp-ejs  installed  ok
+Node.js     ok
+ffmpeg      7.1-essentials_build-www.gyan.dev  ok
+Disk        81.5 GB free here
+Console     cp1251  (titles in other alphabets will print as '?', which is harmless)
+
+Everything a download needs is here.
+```
+
+Anything missing is named, with what to do about it. Run this first wherever
+downloads fail.
+
 ## When every download fails with HTTP 403
 
 This was seen for real: a 426-track playlist run where every single track
@@ -410,6 +435,8 @@ an external source while the program works, so it is off by default.
 - **Fixed: a title the console cannot encode would have ended the whole run**
   from outside the per-track error handling
 - **A pause is now unmissable** on the console and recorded in the log
+- **`--check` reports what a machine is missing**, for the machine the
+  program was not set up on
 - **Key presses are acknowledged as they happen**, during a download rather
   than silently at the end of one
 - **The console no longer grows a line per track**; the progress line is
