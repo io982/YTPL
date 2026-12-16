@@ -40,6 +40,17 @@ CHAPTERS:
 """
 
 
+@pytest.fixture(autouse=True)
+def no_pacing(monkeypatch, request):
+    """
+    Tests do not wait between tracks: the suite would take an hour. The pacing
+    itself is tested on its own, under the 'paced' marker, which opts out here.
+    """
+    if 'paced' in request.keywords:
+        return
+    monkeypatch.setattr(YTPL, 'DEFAULT_SLEEP', 0)
+
+
 @pytest.fixture(scope='session')
 def ffmpeg():
     return imageio_ffmpeg.get_ffmpeg_exe()

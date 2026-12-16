@@ -422,3 +422,69 @@ def test_the_cookie_flags_exist():
     args = YTPL.build_parser().parse_args(['--cookies-from-browser', 'edge'])
     assert args.cookies_from_browser == 'edge'
     assert YTPL.build_parser().parse_args([]).cookies is None
+
+
+# --- PO token providers ----------------------------------------------------
+#
+# A provider plugin answers YouTube's bot check with no account involved, which
+# makes it the one fix for a rate-limited address that costs nothing in
+# privacy. --check reports it so it does not have to be guessed at.
+
+def _registry():
+    from yt_dlp.extractor.youtube.pot._registry import _pot_providers
+    return _pot_providers
+
+
+def test_providers_are_listed_when_a_plugin_is_installed(monkeypatch):
+    monkeypatch.setattr(_registry(), 'value', {'BgUtilHTTP': object(),
+                                               'BgUtilScript': object()})
+
+    assert YTPL.po_token_providers() == ['BgUtilHTTP', 'BgUtilScript']
+
+
+def test_no_providers_is_an_empty_list_not_a_failure(monkeypatch):
+    """
+    Told apart from 'cannot tell', because the two deserve different words: one
+    is something to install, the other is nothing to act on.
+    """
+    monkeypatch.setattr(_registry(), 'value', {})
+
+    assert YTPL.po_token_providers() == []
+
+
+def test_a_registry_that_moved_is_reported_as_unknown(monkeypatch):
+    """
+    The registry is yt-dlp's own internal, so a future version may move it.
+    That must read as 'cannot tell', never as 'nothing installed'.
+    """
+    import yt_dlp.plugins
+
+    def _gone():
+        raise AttributeError('the registry moved')
+
+    monkeypatch.setattr(yt_dlp.plugins, 'load_all_plugins', _gone)
+
+    assert YTPL.po_token_providers() is None
+
+
+def test_check_reports_an_installed_provider(monkeypatch, capsys):
+    monkeypatch.setattr(_registry(), 'value', {'BgUtilScript': object()})
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
+
+    YTPL.check_environment()
+
+    assert 'PO tokens   BgUtilScript  ok' in capsys.readouterr().out
+
+
+def test_a_missing_provider_does_not_fail_the_check(monkeypatch, capsys):
+    """
+    Optional, so it is reported and then not held against the machine: most
+    videos download without one.
+    """
+    monkeypatch.setattr(_registry(), 'value', {})
+    monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
+
+    assert YTPL.check_environment() is True
+    out = capsys.readouterr().out
+    assert 'PO tokens   no provider plugin' in out
+    assert 'Everything a download needs is here' in out

@@ -110,6 +110,7 @@ Passing a URL as an argument runs the default mode without any questions.
 | `--no-playlist` | for a `list=` URL, take only the video it points at |
 | `--overwrite` | re-download playlist tracks that are already on disk |
 | `--attempts 3` | tries per track before it counts as failed |
+| `--sleep 5` | seconds to wait between tracks, which keeps a long run under YouTube's rate limit; 0 turns it off |
 | `--max-failures 5` | end the run after this many failures in a row; 0 never gives up |
 | `--min-free 500` | stop rather than leave the disk with less than this many MB; 0 turns the check off |
 | `--log-file PATH` | where to write the log (default `ytpl.log`) |
@@ -327,10 +328,11 @@ python YTPL.py --check
 
 ```
 Python      3.13.1  on Windows-10-10.0.19045-SP0
-yt-dlp      2026.08.19  ok
+yt-dlp      2026.12.12  ok
 yt-dlp-ejs  installed  ok
+PO tokens   no provider plugin (optional; it answers a bot check without an account - see the README)
 Node.js     ok
-ffmpeg      7.1-essentials_build-www.gyan.dev  ok
+ffmpeg      9.0.2-essentials_build-www.gyan.dev  ok
 Disk        81.5 GB free here
 Console     cp1251  (titles in other alphabets will print as '?', which is harmless)
 
@@ -351,15 +353,45 @@ Unable to download webpage: HTTP Error 429: Too Many Requests
 ERROR: [youtube] VIDEO_ID: Sign in to confirm you're not a bot.
 ```
 
-Nothing is wrong with that machine. YouTube counts requests per address, and
-once an address has made too many it stops serving anonymous ones: that follows
-a long playlist run, a shared or mobile network, or a VPN. `--check` will say
-everything is fine, because it is.
+Nothing is wrong with that machine, and `--check` will rightly say so. YouTube
+counts requests per address: a guest session is served roughly 300 videos an
+hour (about 1000 page and player requests), and past that it stops serving
+anonymous ones. A long playlist run, a shared or mobile network or a VPN gets
+there quickly.
 
-Two ways out:
+Four ways out, best first. Cookies are last on purpose.
 
-- **Wait.** An hour or two usually clears it, and nothing needs changing.
-- **Hand it cookies** from a browser that is signed in to YouTube:
+**1. Wait.** An hour or two usually clears it, and nothing needs changing or
+installing.
+
+**2. Pace the next run.** YTPL waits `--sleep` seconds between tracks, 5 by
+default, which is the gap yt-dlp recommends for YouTube. Raise it on a long
+playlist, and nothing has to be fixed afterwards:
+
+```bash
+python YTPL.py "PLAYLIST_URL" --playlist --sleep 10
+```
+
+Five seconds a track costs 35 minutes on a 426-track playlist that takes 30
+hours to download. It is the cheapest insurance here.
+
+**3. Install a PO token provider plugin.** A proof-of-origin token is what the
+check actually wants, and a provider generates one **with no account and no
+cookies at all**:
+
+```bash
+pip install bgutil-ytdlp-pot-provider
+```
+
+It is a yt-dlp plugin, so YTPL needs no flag for it: yt-dlp finds it by itself,
+and `python YTPL.py --check` reports it under `PO tokens`. The provider also
+needs its generator - a small Node server or the bundled script - so follow
+[its own README](https://github.com/Brainicism/bgutil-ytdlp-pot-provider); yt-dlp's
+[PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) explains what
+the tokens are. Note that a token does not lift an address-level block, so this
+is a fix for the check, not for a hard rate limit.
+
+**4. Cookies, as a last resort.**
 
 ```bash
 python YTPL.py "https://youtu.be/VIDEO_ID" --cookies-from-browser chrome
@@ -371,10 +403,25 @@ Chrome-like browsers lock their cookie database while they run, so close the
 browser first. A `cookies.txt` exported by a browser extension works as well,
 via `--cookies`.
 
-The cookies carry the session of whoever is signed in, so use an account you do
-not mind YouTube associating with the downloads. An empty jar is refused, with a
-reason: a file holding only its header line made a video that downloads fine
-with no cookies at all answer 403.
+Why last:
+
+- **They are the session itself.** Whoever holds them is signed in as you.
+  Nothing here sends them anywhere except YouTube - the same place the browser
+  sends them - and the log records only *that* cookies were used, never their
+  values. But they are still a credential sitting in a file or a browser
+  profile.
+- **YouTube may ban an account used this way.** That is
+  [its own documentation's warning](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies),
+  not a guess.
+- **Public videos do not need them.** yt-dlp's own guidance is that cookies are
+  for content that requires an account: private playlists, age-restricted
+  videos, members-only uploads.
+
+If you do use them, use a throwaway account rather than your own, and export
+from a private window that you then close, so YouTube never rotates the session
+out from under the file. An empty jar is refused with a reason: a file holding
+only its header line made a video that downloads fine with no cookies at all
+answer 403.
 
 ## When every download fails with HTTP 403
 
@@ -441,6 +488,11 @@ an external source while the program works, so it is off by default.
   so, and an empty cookie jar is refused rather than silently causing 403s
 - **Colour codes no longer reach the log file**, where yt-dlp's red `ERROR:`
   prefix read as garbage wrapped around every error
+- **A run paces itself**: `--sleep` seconds between tracks, 5 by default, which
+  is what keeps a long playlist under YouTube's ~300 videos an hour for a guest
+  session. The wait is shown and answers `p` and `s` like anything else
+- **`--check` reports PO token provider plugins**, which answer a bot check with
+  no account involved
   not answer
 - **No more prompt when there is nothing to cut.** A track without internal
   pauses is the normal case for a single song, the audio is already downloaded

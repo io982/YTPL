@@ -9,6 +9,7 @@ the empty stubs that deleted and private videos come back as.
 """
 import os
 import re
+import time
 import types
 
 import pytest
@@ -146,7 +147,7 @@ def spy_process(monkeypatch):
                   mode=YTPL.MODE_SILENCE, silence_opts=None, overwrite=False,
                   max_failures=YTPL.DEFAULT_MAX_FAILURES,
                   attempts=YTPL.DEFAULT_TRACK_ATTEMPTS,
-                  min_free_mb=YTPL.DEFAULT_MIN_FREE_MB):
+                  min_free_mb=YTPL.DEFAULT_MIN_FREE_MB, sleep=None):
         calls.append(('playlist', playlist_title, len(entries)))
         return ['many.mp3']
 
@@ -784,9 +785,11 @@ def test_the_bot_check_is_explained_once_per_run(track_runner, caplog, monkeypat
         YTPL.process_youtube_video = original
 
     # Three tracks hit it; the advice is given for the first only.
-    assert caplog.text.count('too many requests') == 1
-    # And it is the right advice: nothing here is missing from the machine.
+    assert caplog.text.count('rate-limited') == 1
+    # And it is the right advice: nothing here is missing from the machine, so
+    # it offers waiting and a token provider before it mentions cookies.
     assert 'pip install yt-dlp-ejs' not in caplog.text
+    assert 'pot-provider' in caplog.text
 
 
 # --- numbering -------------------------------------------------------------
@@ -1029,3 +1032,83 @@ def test_the_status_line_counts_tracks_not_bytes(track_runner, capsys):
     assert '2 left' in out
     assert '0 left' in out
     assert not re.search(r'\d{6,} left', out)
+
+
+# --- pacing ----------------------------------------------------------------
+#
+# YouTube serves a guest session about 300 videos an hour and then asks the
+# address to confirm it is not a bot. A gap between tracks is what keeps a long
+# run under that, and it is cheap: seconds against a download that takes
+# minutes.
+
+def test_waiting_is_skipped_when_it_is_switched_off():
+    started = time.time()
+    YTPL.wait_between_tracks(0)
+    YTPL.wait_between_tracks(-1)
+    assert time.time() - started < 0.1
+
+
+def test_waiting_answers_keys_while_it_waits(monkeypatch):
+    """
+    A run that sat unresponsive for five seconds a track would be worse than no
+    pacing at all, so the wait polls instead of sleeping through it.
+    """
+    polls = []
+    monkeypatch.setattr(YTPL, 'poll_keys', lambda: polls.append(1))
+
+    started = time.time()
+    YTPL.wait_between_tracks(0.5)
+    waited = time.time() - started
+
+    assert 0.4 <= waited < 2.0
+    assert len(polls) > 1
+
+
+def test_the_gap_falls_between_tracks_only(track_runner, monkeypatch):
+    """
+    Not before the first track, which has nothing to pace against, and not
+    after the last, which would be a wait for nothing.
+    """
+    waits = []
+    monkeypatch.setattr(YTPL, 'wait_between_tracks',
+                        lambda seconds, label='': waits.append(seconds))
+
+    YTPL.process_playlist('My Mix', _entries(4), sleep=7)
+
+    assert waits == [7, 7, 7]       # three gaps for four tracks
+
+
+def test_the_gap_can_be_turned_off(track_runner, monkeypatch):
+    waits = []
+    monkeypatch.setattr(YTPL, 'wait_between_tracks',
+                        lambda seconds, label='': waits.append(seconds))
+
+    YTPL.process_playlist('My Mix', _entries(3), sleep=0)
+
+    assert waits == [0, 0]          # still called, and does nothing with 0
+
+
+@pytest.mark.paced
+def test_the_default_gap_is_what_youtube_tolerates():
+    """
+    yt-dlp's own advice for YouTube is 5-10 seconds between downloads.
+    """
+    assert 5 <= YTPL.DEFAULT_SLEEP <= 10
+    assert YTPL.build_parser().parse_args([]).sleep == YTPL.DEFAULT_SLEEP
+    assert YTPL.build_parser().parse_args(['--sleep', '0']).sleep == 0
+
+
+@pytest.mark.paced
+def test_a_run_uses_the_default_when_it_is_given_none(track_runner, monkeypatch):
+    """
+    The default is read when the run starts, not when the module is imported,
+    so a caller passing nothing still gets the pacing.
+    """
+    waits = []
+    monkeypatch.setattr(YTPL, 'wait_between_tracks',
+                        lambda seconds, label='': waits.append(seconds))
+    monkeypatch.setattr(YTPL, 'DEFAULT_SLEEP', 3)
+
+    YTPL.process_playlist('My Mix', _entries(2))
+
+    assert waits == [3]

@@ -122,6 +122,19 @@ DEFAULT_TRACK_ATTEMPTS = 3
 # Seconds between those attempts.
 TRACK_RETRY_WAIT = 3
 
+# Seconds to wait between tracks. yt-dlp's own advice for YouTube is 5-10
+# seconds between downloads: a guest session is served roughly 300 videos an
+# hour, and an address that goes past that is asked to confirm it is not a bot
+# instead of being served. Five seconds against a track that takes minutes to
+# download and split is nothing; on a 426-track playlist it is 35 minutes
+# against 30 hours.
+DEFAULT_SLEEP = 5.0
+
+# Seconds between individual requests, which have their own, higher limit of
+# about a thousand an hour for a guest session. This is the figure yt-dlp's own
+# 'sleep' preset uses.
+SLEEP_REQUESTS = 0.75
+
 # Advice already given on the console this run. A run that fails four hundred
 # times should say each piece of advice once, not four hundred times.
 _hints_shown = set()
@@ -147,12 +160,15 @@ HTTP_403_HINT = (
 # on the machine is wrong when this happens: the same code, on the same
 # versions, downloads the same video from somewhere else.
 BOT_CHECK_HINT = (
-    "YouTube asked this machine to 'sign in to confirm you are not a bot'. It "
-    "does that when one address has made too many requests, so it follows a long "
-    "run, a shared or mobile network, or a VPN - the machine itself is fine. "
-    "Waiting an hour or two usually clears it. To carry on now, hand it cookies "
-    "from a browser that is signed in to YouTube: --cookies-from-browser chrome "
-    "(firefox, edge, brave and others also work)."
+    "YouTube asked this machine to 'sign in to confirm you are not a bot'. "
+    "Nothing is missing here: that is the address being rate-limited, which "
+    "follows a long run, a shared or mobile network, or a VPN. In order of "
+    "preference: wait an hour or two; raise --sleep so the next run paces "
+    "itself; install a PO token provider plugin, which answers the check with "
+    "no account at all ('pip install bgutil-ytdlp-pot-provider'); or, last, "
+    "pass cookies with --cookies-from-browser. Cookies carry a real session, "
+    "and YouTube's own documentation warns that an account used this way can "
+    "be banned, so prefer the options above it."
 )
 
 # yt-dlp colours its 'ERROR:' prefix. A console that reads those codes shows red
@@ -385,6 +401,17 @@ def check_environment():
                "which shows up as 403 on every download")
         missing.append('yt-dlp-ejs')
 
+    # Optional, so it is never counted as missing: most videos download
+    # without one, and it only matters once YouTube starts asking.
+    providers = po_token_providers()
+    if providers:
+        _print(f"PO tokens   {', '.join(providers)}  ok")
+    elif providers is None:
+        _print("PO tokens   cannot tell with this yt-dlp (optional either way)")
+    else:
+        _print("PO tokens   no provider plugin (optional; it answers a bot "
+               "check without an account - see the README)")
+
     if node_is_usable():
         _print("Node.js     ok")
     else:
@@ -488,6 +515,25 @@ def explain_failure(error):
         return
     logger.error(hint)
     _hints_shown.add(hint)
+
+
+def po_token_providers():
+    """
+    Names of the PO token provider plugins yt-dlp can see.
+
+    Worth reporting because a provider answers YouTube's bot check with no
+    account involved, which is the one fix for a rate-limited address that
+    costs nothing in privacy. Returns None when the question cannot be
+    answered: the registry is yt-dlp's own and may move.
+    """
+    try:
+        import yt_dlp.plugins
+        from yt_dlp.extractor.youtube.pot._registry import _pot_providers
+        yt_dlp.plugins.load_all_plugins()
+        return sorted(_pot_providers.value)
+    except Exception as e:
+        logger.debug(f"PO token providers cannot be listed: {e}")
+        return None
 
 
 def node_is_usable(timeout=NODE_PROBE_TIMEOUT):
@@ -901,6 +947,9 @@ def download_audio(url, verbose=None, remote_components=None, cookies=None):
         'fragment_retries': 10,     # retries for fragmented streams
         'http_chunk_size': 10485760, # 10 MB chunks - help on an unstable connection
         'noplaylist': True,         # a '&list=' URL means this video only; playlists are walked by process_playlist
+        # YouTube counts requests as well as videos; this is the gap yt-dlp's
+        # own 'sleep' preset leaves between them.
+        'sleep_interval_requests': SLEEP_REQUESTS,
     }
 
     # Node decrypts YouTube's URLs; without it formats go missing and the media
@@ -1512,11 +1561,34 @@ def _line(text):
     _write('\r' + _console_safe(text)[:width].ljust(width))
 
 
+def wait_between_tracks(seconds, label=''):
+    """
+    Hold for a few seconds between tracks, answering key presses while waiting.
+
+    This is what keeps a long run under YouTube's rate limit; see DEFAULT_SLEEP.
+    The wait is shown rather than silent, so a run that is pacing itself cannot
+    be mistaken for one that has stalled.
+    """
+    if seconds <= 0:
+        return
+    deadline = time.time() + seconds
+    while True:
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return
+        _status(f"{label}waiting {remaining:.0f}s - YouTube rate limit")
+        # Keys pressed during the wait are answered at the next track boundary,
+        # which is a moment away.
+        poll_keys()
+        time.sleep(min(0.25, remaining))
+
+
 def process_playlist(playlist_title, entries, unavailable=0, manual_timestamps=None,
                      mode=MODE_SILENCE, silence_opts=None, overwrite=False,
                      max_failures=DEFAULT_MAX_FAILURES,
                      attempts=DEFAULT_TRACK_ATTEMPTS,
-                     min_free_mb=DEFAULT_MIN_FREE_MB):
+                     min_free_mb=DEFAULT_MIN_FREE_MB,
+                     sleep=None):
     """
     Process every video of a playlist. Each track goes through the same
     pipeline as a single video, so its pauses are analysed the same way, and
@@ -1545,6 +1617,7 @@ def process_playlist(playlist_title, entries, unavailable=0, manual_timestamps=N
 
     Returns list of created segment paths.
     """
+    sleep = DEFAULT_SLEEP if sleep is None else sleep
     root = sanitize_name(playlist_title or 'playlist')
     os.makedirs(root, exist_ok=True)
     digits = number_width(len(entries))
@@ -1594,6 +1667,11 @@ def process_playlist(playlist_title, entries, unavailable=0, manual_timestamps=N
         # place in the playlist, so the folder stays in playlist order.
         track_name = track_base_name(i, entry['title'], digits)
         left = total - i
+
+        # Before the track, not after it: the last track should not be followed
+        # by a wait for nothing, and the first needs none.
+        if i > 1:
+            wait_between_tracks(sleep, f"[{i}/{total}] {left} left | ")
 
         if check_controls() == 'stop':
             stopped_at, stop_reason = i, 'asked to stop'
@@ -1719,6 +1797,7 @@ def _process_single(url, manual_timestamps=None, mode=MODE_SILENCE, silence_opts
 
 def process_url(url, manual_timestamps=None, mode=MODE_SILENCE, silence_opts=None,
                 playlist_choice=None, interactive=None, overwrite=False,
+                sleep=None,
                 max_failures=DEFAULT_MAX_FAILURES,
                 attempts=DEFAULT_TRACK_ATTEMPTS,
                 min_free_mb=DEFAULT_MIN_FREE_MB):
@@ -1780,7 +1859,7 @@ def process_url(url, manual_timestamps=None, mode=MODE_SILENCE, silence_opts=Non
 
     return process_playlist(playlist_title, entries, unavailable, manual_timestamps,
                             mode, silence_opts, overwrite, max_failures, attempts,
-                            min_free_mb)
+                            min_free_mb, sleep=sleep)
 
 
 class _HelpFormatter(argparse.ArgumentDefaultsHelpFormatter):
@@ -1834,6 +1913,9 @@ def build_parser():
                    help='tries per track before it counts as failed; YouTube '
                         'answers 403 on some of its own player clients, and a '
                         'second go usually lands on a working one')
+    g.add_argument('--sleep', type=float, default=DEFAULT_SLEEP, metavar='SEC',
+                   help='wait this long between tracks, which is what keeps a '
+                        'long run under YouTube\'s rate limit; 0 turns it off')
     g.add_argument('--min-free', type=int, default=DEFAULT_MIN_FREE_MB,
                    metavar='MB',
                    help='stop the run rather than leave the disk with less '
@@ -2010,7 +2092,7 @@ if __name__ == "__main__":
         process_url(url, manual_timestamps, mode=mode, silence_opts=silence_opts,
                     playlist_choice=args.playlist, overwrite=args.overwrite,
                     max_failures=args.max_failures, attempts=args.attempts,
-                    min_free_mb=args.min_free)
+                    min_free_mb=args.min_free, sleep=args.sleep)
     except KeyboardInterrupt:
         logger.info("\nOperation cancelled by the user")
     except Exception as e:
