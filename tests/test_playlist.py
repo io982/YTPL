@@ -16,12 +16,12 @@ import pytest
 
 import YTPL
 
-PLAYLIST_URL = ('https://www.youtube.com/watch?v=eUzwMZf0TXg'
-                '&list=PLyIFQr1wryPKU_QHC9NxCf7LuFAQtTLf0&index=1')
-PLAIN_URL = 'https://www.youtube.com/watch?v=yaj8rZsKZPw'
+PLAYLIST_URL = ('https://www.youtube.com/watch?v=VIDEOID0001'
+                '&list=PLexample0123456789&index=1')
+PLAIN_URL = 'https://www.youtube.com/watch?v=VIDEOID0002'
 
 
-def _flat_playlist(count=5, unavailable=0, title='Essential NewRetroWave Vocal Jams'):
+def _flat_playlist(count=5, unavailable=0, title='Example Playlist'):
     """
     Build what yt-dlp returns for extract_flat on a playlist.
     """
@@ -66,10 +66,10 @@ def stub_listing(monkeypatch):
 # --- URL recognition -------------------------------------------------------
 
 @pytest.mark.parametrize('url, expected', [
-    (PLAYLIST_URL, 'PLyIFQr1wryPKU_QHC9NxCf7LuFAQtTLf0'),
+    (PLAYLIST_URL, 'PLexample0123456789'),
     ('https://www.youtube.com/playlist?list=PLabc123', 'PLabc123'),
     (PLAIN_URL, None),
-    ('https://youtu.be/yaj8rZsKZPw', None),
+    ('https://youtu.be/VIDEOID0002', None),
     ('https://www.youtube.com/watch?v=x&list=', None),
     ('not a url at all', None),
 ])
@@ -87,7 +87,7 @@ def test_fetch_playlist_entries_lists_everything(stub_listing):
     stub_listing(_flat_playlist(count=429))
     title, entries, unavailable = YTPL.fetch_playlist_entries(PLAYLIST_URL)
 
-    assert title == 'Essential NewRetroWave Vocal Jams'
+    assert title == 'Example Playlist'
     assert len(entries) == 429
     assert unavailable == 0
     assert entries[0]['url'].endswith('vid000')
@@ -795,7 +795,7 @@ def test_the_bot_check_is_explained_once_per_run(track_runner, caplog, monkeypat
 # --- numbering -------------------------------------------------------------
 
 def test_track_base_name():
-    assert YTPL.track_base_name(1, 'Sun City - Restless Heart') ==         '001-Sun_City_-_Restless_Heart'
+    assert YTPL.track_base_name(1, 'First Artist - Opening Track') ==         '001-First_Artist_-_Opening_Track'
     assert YTPL.track_base_name(426, 'Last One') == '426-Last_One'
     assert YTPL.track_base_name(7, 'Deep', digits=4) == '0007-Deep'
 

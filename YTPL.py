@@ -1388,7 +1388,7 @@ def remove_track_files(directory, base_name):
 def track_base_name(position, title, digits=3):
     """
     The file name for a playlist track: its place in the playlist, then the
-    title - '001-Sun_City_-_Restless_Heart'. The number first is what keeps a
+    title - '001-First_Artist_-_Opening_Track'. The number first is what keeps a
     folder of several hundred tracks in playlist order in any file manager.
     """
     return f"{position:0{digits}d}-{sanitize_name(title)}"

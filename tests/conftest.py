@@ -22,21 +22,21 @@ import YTPL  # noqa: E402  (needs the sys.path line above)
 # minutes, so every chapter holds several tracks - exactly the case the default
 # mode ignores metadata for.
 EXAMPLE_CHAPTERS = [
-    {'start_time': 0, 'title': 'Sector I - Press Start (Intro)', 'end_time': 930},
-    {'start_time': 930, 'title': 'Sector II - Neon City Streets', 'end_time': 2085},
-    {'start_time': 2085, 'title': 'Sector III - Highway Chase Protocol', 'end_time': 3130},
-    {'start_time': 3130, 'title': 'Sector IV - 16-Bit Dream State', 'end_time': 4200},
-    {'start_time': 4200, 'title': 'Sector V - The Final Boss', 'end_time': 6482},
+    {'start_time': 0, 'title': 'Part 1 - Opening (Intro)', 'end_time': 930},
+    {'start_time': 930, 'title': 'Part 2 - Second Movement', 'end_time': 2085},
+    {'start_time': 2085, 'title': 'Part 3 - Third Movement', 'end_time': 3130},
+    {'start_time': 3130, 'title': 'Part 4 - Half-Time Interlude', 'end_time': 4200},
+    {'start_time': 4200, 'title': 'Part 5 - Finale', 'end_time': 6482},
 ]
 
-EXAMPLE_DESCRIPTION = """Step into the NEON VAULT.
+EXAMPLE_DESCRIPTION = """An example mix.
 
 CHAPTERS:
-00:00:00 Sector I - Press Start (Intro)
-00:15:30 Sector II - Neon City Streets
-00:34:45 Sector III - Highway Chase Protocol
-00:52:10 Sector IV - 16-Bit Dream State
-01:10:00 Sector V - The Final Boss (Peak Energy)
+00:00:00 Part 1 - Opening (Intro)
+00:15:30 Part 2 - Second Movement
+00:34:45 Part 3 - Third Movement
+00:52:10 Part 4 - Half-Time Interlude
+01:10:00 Part 5 - Finale (Extended)
 """
 
 

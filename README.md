@@ -32,7 +32,7 @@ separate tracks.
 **By default it splits by silence gaps in the audio and ignores the video's
 chapters and description.** The reason: on mixes and compilations, author
 timestamps usually mark large blocks rather than individual tracks - a
-108-minute mix with five "Sector I-V" chapters would be cut into five 20-minute
+108-minute mix with five chapters would be cut into five 20-minute
 files, each containing several tracks. Metadata is used only when you ask for it
 explicitly with `--from-description`.
 

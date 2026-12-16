@@ -119,13 +119,13 @@ def test_console_safe_replaces_unencodable_characters(monkeypatch):
     """
     monkeypatch.setattr(YTPL.sys, 'stdout', _Console('cp866'))
 
-    assert YTPL._console_safe('Taeha (태하) Dive in Love') == 'Taeha (??) Dive in Love'
+    assert YTPL._console_safe('Artist (가수) Some Song') == 'Artist (??) Some Song'
 
 
 def test_console_safe_leaves_text_it_can_encode(monkeypatch):
     monkeypatch.setattr(YTPL.sys, 'stdout', _Console('utf-8'))
 
-    assert YTPL._console_safe('Taeha (태하)') == 'Taeha (태하)'
+    assert YTPL._console_safe('Artist (가수)') == 'Artist (가수)'
 
 
 def test_console_safe_without_a_known_encoding(monkeypatch):
@@ -137,7 +137,7 @@ def test_console_safe_without_a_known_encoding(monkeypatch):
 def test_console_safe_with_a_nonsense_encoding(monkeypatch):
     monkeypatch.setattr(YTPL.sys, 'stdout', _Console('not-an-encoding'))
 
-    assert YTPL._console_safe('Taeha (태하)') == 'Taeha (??)'
+    assert YTPL._console_safe('Artist (가수)') == 'Artist (??)'
 
 
 def test_status_line_survives_an_unencodable_title(monkeypatch):
@@ -148,11 +148,11 @@ def test_status_line_survives_an_unencodable_title(monkeypatch):
     console = _Console('cp866')
     monkeypatch.setattr(YTPL.sys, 'stdout', console)
 
-    YTPL._status('[64/426] Taeha (태하)')
-    YTPL._line('[64/426] Taeha (태하) -> 1 file')
+    YTPL._status('[64/426] Artist (가수)')
+    YTPL._line('[64/426] Artist (가수) -> 1 file')
 
     assert '??' in console.text
-    assert '태' not in console.text
+    assert '가' not in console.text
 
 
 # --- text the system code page cannot decode -------------------------------
@@ -171,13 +171,13 @@ def test_ffmpeg_output_with_a_korean_title_is_readable(tmp_path):
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     media = tmp_path / 'korean.mp3'
     subprocess.run([ffmpeg, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
-                    '-metadata', "title=Taeha (태하)", '-y', str(media)],
+                    '-metadata', "title=Artist (가수)", '-y', str(media)],
                    capture_output=True, check=True)
 
     result = subprocess.run([ffmpeg, '-i', str(media), '-f', 'null', '-'],
                             **YTPL.SUBPROCESS_TEXT)
 
-    assert 'Taeha' in result.stderr
+    assert 'Artist' in result.stderr
 
 
 def test_silence_detection_reads_output_of_a_file_with_a_korean_title(tmp_path):
@@ -199,7 +199,7 @@ def test_silence_detection_reads_output_of_a_file_with_a_korean_title(tmp_path):
     listing = tmp_path / 'list.txt'
     listing.write_text(''.join(f"file '{p.name}'\n" for p in parts), encoding='utf-8')
     subprocess.run([ffmpeg, '-f', 'concat', '-safe', '0', '-i', str(listing),
-                    '-metadata', "title=Taeha (태하)",
+                    '-metadata', "title=Artist (가수)",
                     '-ar', '8000', '-ac', '1', '-y', str(media)],
                    capture_output=True, check=True)
 

@@ -196,11 +196,11 @@ def test_silence_opts_are_passed_through(fake_download, album_audio):
 
 def test_output_dir_is_sanitized(fake_download, album_audio):
     path, duration = album_audio
-    state = fake_download(path, duration, title='S U P E R | N O S T A L G I A')
+    state = fake_download(path, duration, title='E X A M P L E | M I X')
 
     YTPL.process_youtube_video('https://example.invalid')
 
-    assert state.base_name == 'S_U_P_E_R___N_O_S_T_A_L_G_I_A'
+    assert state.base_name == 'E_X_A_M_P_L_E___M_I_X'
     assert state.output_dir == state.base_name
 
 
