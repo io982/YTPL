@@ -6,6 +6,7 @@ Both come from real runs: a killed run left 134 temp folders behind, and a
 track with a Korean title made ffmpeg print bytes that the system code page
 could not decode, which killed subprocess's reader thread mid-download.
 """
+import http.cookiejar
 import os
 import subprocess
 import sys
@@ -296,6 +297,11 @@ def captured_opts(monkeypatch):
     class FakeYDL:
         def __init__(self, opts):
             seen.update(opts)
+            # The real one builds a jar on construction, and cookies held in
+            # memory are injected into it afterwards; '__jar__' is where a test
+            # can see what arrived.
+            self.cookiejar = http.cookiejar.CookieJar()
+            seen['__jar__'] = self.cookiejar
 
         def __enter__(self):
             return self
@@ -314,25 +320,102 @@ def test_no_cookies_unless_they_are_asked_for(args_factory):
     assert YTPL.cookie_opts_from_args(args_factory()) == {}
 
 
-def test_cookies_from_browser_become_the_tuple_ytdlp_wants(args_factory):
-    args = args_factory(cookies_from_browser='Chrome:Profile 2')
-
-    assert YTPL.cookie_opts_from_args(args) == {
-        'cookiesfrombrowser': ('chrome', 'Profile 2', None, None)}
-
-
-def test_a_browser_without_a_profile(args_factory):
-    args = args_factory(cookies_from_browser='firefox')
-
-    assert YTPL.cookie_opts_from_args(args) == {
-        'cookiesfrombrowser': ('firefox', None, None, None)}
+def _cookie(name, domain, value='x'):
+    """
+    One cookie, as a browser's jar holds it.
+    """
+    return http.cookiejar.Cookie(
+        0, name, value, None, False, domain, bool(domain),
+        domain.startswith('.'), '/', False, False, None, True, None, None, {})
 
 
-def test_an_unknown_browser_is_refused(args_factory):
+def _jar(*cookies):
+    jar = http.cookiejar.CookieJar()
+    for cookie in cookies:
+        jar.set_cookie(cookie)
+    return jar
+
+
+def test_a_browser_spec_becomes_the_tuple_ytdlp_wants():
+    assert YTPL.parse_cookie_browser('Chrome:Profile 2') == (
+        'chrome', 'Profile 2', None, None)
+    assert YTPL.parse_cookie_browser('firefox') == ('firefox', None, None, None)
+
+
+def test_an_unknown_browser_is_refused():
     with pytest.raises(ValueError) as caught:
-        YTPL.cookie_opts_from_args(args_factory(cookies_from_browser='netscape'))
+        YTPL.parse_cookie_browser('netscape')
 
     assert 'chrome' in str(caught.value)      # the message lists what does work
+
+
+def test_only_youtubes_cookies_are_taken_from_a_profile():
+    """
+    A browser profile holds every site you are signed in to. Only YouTube's are
+    needed, so the rest never enter this program.
+    """
+    jar = _jar(_cookie('VISITOR_INFO1_LIVE', '.youtube.com'),
+               _cookie('PREF', 'www.youtube.com'),
+               _cookie('VISITOR_PRIVACY_METADATA', '.googlevideo.com'),
+               _cookie('SESSION', '.mybank.example'),
+               _cookie('SID', '.google.com'))
+
+    taken = {c.name for c in YTPL.youtube_cookies(jar)}
+
+    assert taken == {'VISITOR_INFO1_LIVE', 'PREF', 'VISITOR_PRIVACY_METADATA'}
+
+
+def test_a_lookalike_domain_is_not_youtube():
+    """
+    'notyoutube.com' ends with the same letters; matching has to be on label
+    boundaries, not on the end of the string.
+    """
+    jar = _jar(_cookie('a', 'notyoutube.com'), _cookie('b', 'youtube.com.evil.example'))
+
+    assert YTPL.youtube_cookies(jar) == []
+
+
+def test_a_guest_session_is_told_apart_from_an_account():
+    """
+    The distinction the user asked about: a browser that has only visited
+    YouTube carries no credential, and there is no account behind it to ban.
+    """
+    guest = YTPL.youtube_cookies(_jar(_cookie('VISITOR_INFO1_LIVE', '.youtube.com'),
+                                      _cookie('PREF', '.youtube.com')))
+    assert YTPL.describe_cookies(guest) == (
+        '2 YouTube cookie(s) - a guest session, with no account signed in')
+
+    signed_in = guest + [_cookie('LOGIN_INFO', '.youtube.com')]
+    assert 'signed-in account session' in YTPL.describe_cookies(signed_in)
+
+    assert 'no YouTube cookies' in YTPL.describe_cookies([])
+
+
+def test_the_browser_is_not_handed_to_ytdlp_as_a_whole_profile(args_factory):
+    """
+    yt-dlp's own cookiesfrombrowser takes the entire jar, so it is deliberately
+    not used; the cookies are read and narrowed here instead.
+    """
+    args = args_factory(cookies_from_browser='chrome')
+
+    assert 'cookiesfrombrowser' not in YTPL.cookie_opts_from_args(args)
+
+
+def test_the_cookies_are_injected_into_the_download(captured_opts, monkeypatch):
+    """
+    They go into the jar yt-dlp has already built, never to a temp file: a
+    credential written to disk would outlive a crash.
+    """
+    monkeypatch.setattr(YTPL, '_node_checked', True)
+    monkeypatch.setattr(YTPL, '_cookie_jar',
+                        [_cookie('VISITOR_INFO1_LIVE', '.youtube.com')])
+
+    with pytest.raises(Exception):
+        YTPL.download_audio('https://example.invalid/watch?v=x')
+
+    assert 'cookiefile' not in captured_opts
+    assert 'cookiesfrombrowser' not in captured_opts
+    assert [c.name for c in captured_opts['__jar__']] == ['VISITOR_INFO1_LIVE']
 
 
 def test_a_cookie_file_has_to_exist(args_factory, tmp_path):

@@ -438,25 +438,67 @@ Chrome-like browsers lock their cookie database while they run, so close the
 browser first. A `cookies.txt` exported by a browser extension works as well,
 via `--cookies`.
 
-Why last:
+**Signed in or not makes all the difference.** A browser that has only visited
+YouTube, never logged in, holds a *guest session*: cookies such as
+`VISITOR_INFO1_LIVE` and `YSC` that identify a visitor, not a person. There is
+no account behind them, nothing to be banned, and nothing to leak. A browser
+signed in to an account holds that account's session instead, which is a
+credential in the full sense.
 
-- **They are the session itself.** Whoever holds them is signed in as you.
-  Nothing here sends them anywhere except YouTube - the same place the browser
-  sends them - and the log records only *that* cookies were used, never their
-  values. But they are still a credential sitting in a file or a browser
-  profile.
+YTPL says which of the two it took, every run:
+
+```
+Cookies: 6 YouTube cookie(s) - a guest session, with no account signed in
+```
+
+Measured: a guest session, taken from a plain visit to youtube.com with no
+account anywhere, downloaded a 39-minute album and split it into 5 tracks. So
+if you are not signed in on that machine, `--cookies-from-browser` costs you
+nothing and may be all you need.
+
+**Only YouTube's cookies are read.** A browser profile holds every site you are
+signed in to, and yt-dlp's own `--cookies-from-browser` takes the whole jar.
+YTPL reads the jar, keeps the cookies for `youtube.com`, `youtube-nocookie.com`
+and `googlevideo.com`, and leaves the rest where they are: they never enter the
+program. They are held in memory and never written to a file, so nothing
+outlives a crash. The log records that cookies were used and how many, never
+their values. If the browser is open, close it first - Chrome-like browsers hold
+their cookie database locked, and YTPL says so when that is what happened.
+
+Why an account is still last:
+
 - **YouTube may ban an account used this way.** That is
   [its own documentation's warning](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies),
-  not a guess.
-- **Public videos do not need them.** yt-dlp's own guidance is that cookies are
-  for content that requires an account: private playlists, age-restricted
-  videos, members-only uploads.
+  not a guess. A guest session has no account to ban.
+- **Public videos do not need an account.** yt-dlp's own guidance is that
+  account cookies are for content that requires one: private playlists,
+  age-restricted videos, members-only uploads.
 
 If you do use them, use a throwaway account rather than your own, and export
 from a private window that you then close, so YouTube never rotates the session
 out from under the file. An empty jar is refused with a reason: a file holding
 only its header line made a video that downloads fine with no cookies at all
 answer 403.
+
+## Why not just ask YouTube for access?
+
+A fair question, and the answer is that the program already does - that is what
+the PO token above is. What it cannot do is register as an official client,
+because there is nothing to register for:
+
+- **The YouTube Data API does not serve media.** An API key gets you titles,
+  playlists and chapters; audio and video streams are not part of it, by
+  design. Nothing you can apply for grants a download.
+- **OAuth sign-in used to work with yt-dlp and no longer does.** YouTube
+  stopped it;
+  [yt-dlp's wiki says so outright](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#logging-in-with-oauth)
+  and points at cookies instead.
+
+So the only route to the audio is the one the web player itself uses, and that
+is how the player identifies itself: a visitor session plus a proof-of-origin
+token. A PO token provider produces exactly that, with no account - which is why
+it sits above cookies in the list, and why cookies are a fallback rather than
+the mechanism.
 
 ## When every download fails with HTTP 403
 
@@ -530,6 +572,9 @@ an external source while the program works, so it is off by default.
   no account involved, and `--player-client mweb` is what actually puts one to
   work - by default yt-dlp chooses clients that need no token, so an installed
   provider would otherwise sit idle
+- **Browser cookies are narrowed to YouTube** rather than handed over as a whole
+  profile, held in memory rather than written to a file, and every run says
+  whether what it took is a guest session or a signed-in account
   not answer
 - **No more prompt when there is nothing to cut.** A track without internal
   pauses is the normal case for a single song, the audio is already downloaded

@@ -65,8 +65,14 @@ _ytdlp_verbose = False
 # Remote components yt-dlp may fetch; set from --remote-components.
 _remote_components = []
 
-# yt-dlp options carrying cookies; set from --cookies / --cookies-from-browser.
+# yt-dlp options carrying cookies; set from --cookies (a file the user chose
+# and exported themselves, so it is passed through as it is).
 _cookie_opts = {}
+
+# Cookies read out of a browser and narrowed to YouTube, injected into each
+# download's jar. Kept in memory: writing them to a temp file for yt-dlp to
+# read would leave a credential on disk outliving a crash.
+_cookie_jar = None
 
 # YouTube client to extract with; set from --player-client. Empty lets yt-dlp
 # choose, which it does well until YouTube starts asking for a bot check.
@@ -138,6 +144,19 @@ DEFAULT_SLEEP = 5.0
 # about a thousand an hour for a guest session. This is the figure yt-dlp's own
 # 'sleep' preset uses.
 SLEEP_REQUESTS = 0.75
+
+# Hosts whose cookies a download needs: the site itself and the media servers.
+# Everything else in a browser profile - every other site you are signed in to -
+# is left where it is. yt-dlp would only ever send matching-domain cookies
+# anyway, but there is no reason for the rest to be in this program's memory.
+COOKIE_DOMAINS = ('youtube.com', 'youtube-nocookie.com', 'googlevideo.com')
+
+# Cookies that only exist once an account is signed in. Their absence is worth
+# stating: a browser that has merely visited YouTube carries a guest session,
+# which is not a credential and cannot be banned, because there is no account
+# behind it.
+ACCOUNT_COOKIES = ('LOGIN_INFO', 'SID', 'SSID', 'HSID', 'SAPISID', 'APISID',
+                   '__Secure-1PSID', '__Secure-3PSID')
 
 # The client yt-dlp's own PO Token Guide recommends pairing with a token
 # provider. Left to yt-dlp by default: it picks clients that need no token at
@@ -905,6 +924,57 @@ def jar_is_empty(path):
     return True
 
 
+def youtube_cookies(jar):
+    """
+    The cookies of `jar` that belong to YouTube, as a list.
+    """
+    keep = []
+    for cookie in jar:
+        host = (cookie.domain or '').lstrip('.').lower()
+        if any(host == d or host.endswith('.' + d) for d in COOKIE_DOMAINS):
+            keep.append(cookie)
+    return keep
+
+
+def describe_cookies(cookies):
+    """
+    One line saying what a set of cookies amounts to, for the console.
+
+    The distinction that matters is whether an account is signed in: a guest
+    session is not a credential, so it is worth saying plainly which of the two
+    a run is carrying rather than leaving it to be assumed.
+    """
+    if not cookies:
+        return "no YouTube cookies found in that browser"
+    names = {c.name for c in cookies}
+    signed_in = sorted(names & set(ACCOUNT_COOKIES))
+    what = ("a signed-in account session" if signed_in
+            else "a guest session, with no account signed in")
+    return f"{len(cookies)} YouTube cookie(s) - {what}"
+
+
+def cookies_from_browser(spec):
+    """
+    Read YouTube's cookies out of a browser on this machine.
+
+    yt-dlp can open a browser profile itself, but it takes the whole jar: every
+    cookie of every site in that profile. Only YouTube's are needed, so they
+    are read here, narrowed, and injected into the download's jar instead.
+
+    Returns the list of cookies, which may be empty.
+    """
+    from yt_dlp.cookies import extract_cookies_from_browser
+
+    browser, profile, keyring, container = parse_cookie_browser(spec)
+    jar = extract_cookies_from_browser(browser, profile, _YtdlpLogger(),
+                                       keyring=keyring, container=container)
+    total = sum(1 for _ in jar)
+    cookies = youtube_cookies(jar)
+    logger.info(f"Cookies from {browser}: {describe_cookies(cookies)} "
+                f"(of {total} in that profile; the rest are left alone)")
+    return cookies
+
+
 def cookie_opts_from_args(args):
     """
     The yt-dlp options that carry cookies, when the run was given any.
@@ -922,8 +992,9 @@ def cookie_opts_from_args(args):
                 "none: a video that downloads fine without one answers 403 with "
                 "it. Export the file again from a browser signed in to YouTube.")
         opts['cookiefile'] = args.cookies
-    if getattr(args, 'cookies_from_browser', None):
-        opts['cookiesfrombrowser'] = parse_cookie_browser(args.cookies_from_browser)
+    # cookies_from_browser is deliberately absent: those are read here and
+    # narrowed to YouTube by cookies_from_browser(), rather than handed to
+    # yt-dlp as a whole browser profile.
     return opts
 
 
@@ -988,6 +1059,8 @@ def download_audio(url, verbose=None, remote_components=None, cookies=None,
         ydl_opts.update(jar)
         logger.debug(f"Cookies from: {', '.join(sorted(jar))}")
 
+    # Set after the options, because yt-dlp builds the jar when it is
+    # constructed and there is no option that takes cookies in memory.
     client = _player_client if player_client is None else player_client
     if client:
         ydl_opts['extractor_args'] = {'youtube': {'player_client': [client]}}
@@ -995,6 +1068,8 @@ def download_audio(url, verbose=None, remote_components=None, cookies=None,
     logger.debug(f"Downloading {url} into {temp_dir_path}")
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            for cookie in (_cookie_jar or []):
+                ydl.cookiejar.set_cookie(cookie)
             info = ydl.extract_info(url, download=True)
     except Exception as e:
         # Logged, not printed: this may be one attempt of several, and the
@@ -2084,8 +2159,22 @@ if __name__ == "__main__":
     _player_client = args.player_client
     try:
         _cookie_opts = cookie_opts_from_args(args)
+        if args.cookies_from_browser:
+            # Once per run, not once per track: a Chrome-like browser locks its
+            # cookie database, and 400 reads of it would be 400 chances to fail.
+            _cookie_jar = cookies_from_browser(args.cookies_from_browser)
+            _print(f"Cookies: {describe_cookies(_cookie_jar)}")
     except ValueError as e:
         logger.error(str(e))
+        exit(2)
+    except Exception as e:
+        logger.error(f"Cookies could not be read from that browser: {plain(e)}")
+        # The usual cause, and the message yt-dlp gives for it says nothing
+        # about what to do: Chrome-like browsers hold their cookie database
+        # locked for as long as they are running.
+        logger.error("If that browser is open, close it and try again; "
+                     "Chrome-like browsers lock their cookie database.")
+        logger.debug("Cookie traceback", exc_info=True)
         exit(2)
     log_environment()
     clean_stale_temp_dirs()
