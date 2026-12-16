@@ -737,7 +737,7 @@ def test_the_403_hint_is_said_once_per_run(track_runner, caplog, monkeypatch):
     A 403 a retry gets past needs no advice, and four hundred of them need it
     once: it is said when a track is given up on, and then not again.
     """
-    monkeypatch.setattr(YTPL, '_403_hint_shown', False)
+    monkeypatch.setattr(YTPL, '_hints_shown', set())
     track_runner.fail = {'u0', 'u1'}
 
     YTPL.process_playlist('My Mix', _entries(2), attempts=1,
@@ -747,7 +747,7 @@ def test_the_403_hint_is_said_once_per_run(track_runner, caplog, monkeypatch):
 
 
 def test_a_final_403_explains_itself(track_runner, caplog, monkeypatch):
-    monkeypatch.setattr(YTPL, '_403_hint_shown', False)
+    monkeypatch.setattr(YTPL, '_hints_shown', set())
     original = YTPL.process_youtube_video
 
     def _forbidden(url, *args, **kwargs):
@@ -761,6 +761,32 @@ def test_a_final_403_explains_itself(track_runner, caplog, monkeypatch):
 
     # Three tracks gave up on a 403; the advice is printed for the first only.
     assert caplog.text.count('pip install yt-dlp-ejs') == 1
+
+
+def test_the_bot_check_is_explained_once_per_run(track_runner, caplog, monkeypatch):
+    """
+    What a second machine ran into while this one was downloading the same
+    video happily: YouTube had had enough requests from that address and asked
+    it to prove it was not a bot. Nothing was wrong with the machine, so the
+    advice has to be about cookies and waiting, not about the set-up.
+    """
+    monkeypatch.setattr(YTPL, '_hints_shown', set())
+    original = YTPL.process_youtube_video
+
+    def _bot_check(url, *args, **kwargs):
+        raise RuntimeError("ERROR: [youtube] abc: Sign in to confirm you're "
+                           "not a bot. Use --cookies-from-browser")
+
+    YTPL.process_youtube_video = _bot_check
+    try:
+        YTPL.process_playlist('My Mix', _entries(3), attempts=1, max_failures=0)
+    finally:
+        YTPL.process_youtube_video = original
+
+    # Three tracks hit it; the advice is given for the first only.
+    assert caplog.text.count('too many requests') == 1
+    # And it is the right advice: nothing here is missing from the machine.
+    assert 'pip install yt-dlp-ejs' not in caplog.text
 
 
 # --- numbering -------------------------------------------------------------

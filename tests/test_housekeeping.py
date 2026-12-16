@@ -269,3 +269,156 @@ def test_check_reports_missing_node(monkeypatch, capsys):
 def test_check_flag_exists():
     assert YTPL.build_parser().parse_args(['--check']).check is True
     assert YTPL.build_parser().parse_args([]).check is False
+
+
+# --- cookies ---------------------------------------------------------------
+#
+# A machine YouTube has rate-limited is asked to "sign in to confirm you're not
+# a bot", and cookies from a signed-in browser are the way past it.
+
+# A jar with one cookie in it, in the Netscape format a browser extension
+# exports: domain, subdomains, path, secure, expiry, name, value.
+NETSCAPE_JAR = chr(10).join([
+    '# Netscape HTTP Cookie File',
+    '.youtube.com' + chr(9) + 'TRUE' + chr(9) + '/' + chr(9) + 'TRUE'
+    + chr(9) + '9999999999' + chr(9) + 'PREF' + chr(9) + 'f1=50000000',
+    '',
+])
+
+@pytest.fixture
+def captured_opts(monkeypatch):
+    """
+    Stands in for yt-dlp, recording the options it was built with and then
+    failing, so option-building can be checked without a network.
+    """
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen.update(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def extract_info(self, url, download=False):
+            raise RuntimeError('stopped once the options were built')
+
+    monkeypatch.setattr(YTPL.yt_dlp, 'YoutubeDL', FakeYDL)
+    return seen
+
+
+def test_no_cookies_unless_they_are_asked_for(args_factory):
+    assert YTPL.cookie_opts_from_args(args_factory()) == {}
+
+
+def test_cookies_from_browser_become_the_tuple_ytdlp_wants(args_factory):
+    args = args_factory(cookies_from_browser='Chrome:Profile 2')
+
+    assert YTPL.cookie_opts_from_args(args) == {
+        'cookiesfrombrowser': ('chrome', 'Profile 2', None, None)}
+
+
+def test_a_browser_without_a_profile(args_factory):
+    args = args_factory(cookies_from_browser='firefox')
+
+    assert YTPL.cookie_opts_from_args(args) == {
+        'cookiesfrombrowser': ('firefox', None, None, None)}
+
+
+def test_an_unknown_browser_is_refused(args_factory):
+    with pytest.raises(ValueError) as caught:
+        YTPL.cookie_opts_from_args(args_factory(cookies_from_browser='netscape'))
+
+    assert 'chrome' in str(caught.value)      # the message lists what does work
+
+
+def test_a_cookie_file_has_to_exist(args_factory, tmp_path):
+    """
+    A typo in the path would otherwise look exactly like YouTube refusing the
+    cookies it was handed.
+    """
+    jar = tmp_path / 'cookies.txt'
+
+    with pytest.raises(ValueError) as caught:
+        YTPL.cookie_opts_from_args(args_factory(cookies=str(jar)))
+    assert 'not found' in str(caught.value)
+
+    jar.write_text(NETSCAPE_JAR, encoding='utf-8')
+    assert YTPL.cookie_opts_from_args(args_factory(cookies=str(jar))) == {
+        'cookiefile': str(jar)}
+
+
+def test_a_cookie_file_with_no_cookies_in_it_is_refused(args_factory, tmp_path):
+    """
+    Measured, not guessed: a video that downloaded fine with no cookies at all
+    answered 403 when it was handed a jar holding only its header line. An empty
+    export is a likely mistake and a confusing one, so it is caught here.
+    """
+    jar = tmp_path / 'empty.txt'
+    jar.write_text('# Netscape HTTP Cookie File' + chr(10) + chr(10),
+                   encoding='utf-8')
+
+    with pytest.raises(ValueError) as caught:
+        YTPL.cookie_opts_from_args(args_factory(cookies=str(jar)))
+
+    assert 'no cookies' in str(caught.value)
+
+
+def test_a_jar_is_read_past_its_comments(tmp_path):
+    jar = tmp_path / 'jar.txt'
+    jar.write_text(NETSCAPE_JAR, encoding='utf-8')
+    assert YTPL.jar_is_empty(str(jar)) is False
+
+    bare = tmp_path / 'bare.txt'
+    bare.write_text('', encoding='utf-8')
+    assert YTPL.jar_is_empty(str(bare)) is True
+
+
+def test_an_unreadable_jar_says_so(tmp_path):
+    """
+    A folder where a file was expected, which is what a half-finished export
+    leaves behind.
+    """
+    (tmp_path / 'jar.txt').mkdir()
+
+    with pytest.raises(ValueError) as caught:
+        YTPL.jar_is_empty(str(tmp_path / 'jar.txt'))
+
+    assert 'cannot be read' in str(caught.value)
+
+
+def test_a_download_hands_the_cookies_to_ytdlp(captured_opts, monkeypatch):
+    """
+    Collecting them from the command line and then not passing them on would
+    look identical from outside until a download failed.
+    """
+    monkeypatch.setattr(YTPL, '_node_checked', True)
+
+    with pytest.raises(Exception):
+        YTPL.download_audio('https://example.invalid/watch?v=x',
+                            cookies={'cookiesfrombrowser': ('chrome', None, None, None)})
+
+    assert captured_opts['cookiesfrombrowser'] == ('chrome', None, None, None)
+
+
+def test_listing_a_playlist_sends_the_cookies_too(captured_opts, monkeypatch):
+    """
+    The listing is a request to YouTube like any other and meets the same bot
+    check, so cookies attached to downloads alone would leave the playlist
+    unlistable.
+    """
+    monkeypatch.setattr(YTPL, '_cookie_opts', {'cookiefile': 'jar.txt'})
+
+    with pytest.raises(Exception):
+        YTPL.fetch_playlist_entries('https://example.invalid/playlist?list=PL1')
+
+    assert captured_opts['cookiefile'] == 'jar.txt'
+
+
+def test_the_cookie_flags_exist():
+    args = YTPL.build_parser().parse_args(['--cookies-from-browser', 'edge'])
+    assert args.cookies_from_browser == 'edge'
+    assert YTPL.build_parser().parse_args([]).cookies is None

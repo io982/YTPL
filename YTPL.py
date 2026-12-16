@@ -1,4 +1,5 @@
 import yt_dlp
+import io
 import re
 import os
 import sys
@@ -14,6 +15,12 @@ from bs4 import BeautifulSoup
 import tempfile
 import time
 import logging
+
+try:
+    from yt_dlp.cookies import SUPPORTED_BROWSERS
+except ImportError:        # a yt-dlp that does not publish the list
+    SUPPORTED_BROWSERS = ('brave', 'chrome', 'chromium', 'edge', 'firefox',
+                          'opera', 'safari', 'vivaldi', 'whale')
 
 # Greeting banner. The art is a raw string: ten of its lines end with a
 # backslash, which a plain literal would read as an escape.
@@ -57,6 +64,9 @@ _ytdlp_verbose = False
 
 # Remote components yt-dlp may fetch; set from --remote-components.
 _remote_components = []
+
+# yt-dlp options carrying cookies; set from --cookies / --cookies-from-browser.
+_cookie_opts = {}
 
 # ffmpeg and node speak UTF-8. Decoding them with the system code page
 # instead - which is what text=True does - raises on the first byte it cannot
@@ -112,8 +122,9 @@ DEFAULT_TRACK_ATTEMPTS = 3
 # Seconds between those attempts.
 TRACK_RETRY_WAIT = 3
 
-# The 403 hint is worth saying once a run, not once a track.
-_403_hint_shown = False
+# Advice already given on the console this run. A run that fails four hundred
+# times should say each piece of advice once, not four hundred times.
+_hints_shown = set()
 
 # A key press waiting to be acted on at the next track boundary.
 _pending_control = None
@@ -131,6 +142,23 @@ HTTP_403_HINT = (
     "Install the solver with 'pip install yt-dlp-ejs' (Node.js is required too), "
     "or let yt-dlp fetch one with --remote-components ejs:github."
 )
+
+# What YouTube says once it has had enough requests from one address. Nothing
+# on the machine is wrong when this happens: the same code, on the same
+# versions, downloads the same video from somewhere else.
+BOT_CHECK_HINT = (
+    "YouTube asked this machine to 'sign in to confirm you are not a bot'. It "
+    "does that when one address has made too many requests, so it follows a long "
+    "run, a shared or mobile network, or a VPN - the machine itself is fine. "
+    "Waiting an hour or two usually clears it. To carry on now, hand it cookies "
+    "from a browser that is signed in to YouTube: --cookies-from-browser chrome "
+    "(firefox, edge, brave and others also work)."
+)
+
+# yt-dlp colours its 'ERROR:' prefix. A console that reads those codes shows red
+# text, but they reach the log file too, where they are garbage wrapped around
+# every error.
+ANSI_CODES = re.compile('\x1b\\[[0-9;]*m')
 
 # Ways of finding cut points.
 #   MODE_SILENCE - silence analysis. The default: on mixes, author timestamps
@@ -441,20 +469,25 @@ def clean_stale_temp_dirs(older_than_minutes=10):
     return removed
 
 
-def warn_403_once(error):
+def explain_failure(error):
     """
-    Say the 403 hint on the console the first time a track is given up on for
-    one, and only then: a 403 that a retry gets past needs no advice, and 400
-    of them need it once.
+    Put the advice for a known failure on the console the first time a track is
+    given up on for it, and only then: a failure a retry gets past needs no
+    advice, and four hundred of them need it once. Anything else is left to the
+    error text itself.
     """
-    global _403_hint_shown
-    if '403' not in str(error):
+    text = plain(error)
+    if 'not a bot' in text or 'Sign in to confirm' in text:
+        hint = BOT_CHECK_HINT
+    elif '403' in text:
+        hint = HTTP_403_HINT
+    else:
         return
-    if _403_hint_shown:
-        logger.debug(HTTP_403_HINT)
+    if hint in _hints_shown:
+        logger.debug(hint)
         return
-    logger.error(HTTP_403_HINT)
-    _403_hint_shown = True
+    logger.error(hint)
+    _hints_shown.add(hint)
 
 
 def node_is_usable(timeout=NODE_PROBE_TIMEOUT):
@@ -528,6 +561,13 @@ def log_environment():
     logger.debug(f"Command line: {' '.join(sys.argv)}")
 
 
+def plain(text):
+    """
+    The text of a message without the colour codes yt-dlp puts around it.
+    """
+    return ANSI_CODES.sub('', str(text))
+
+
 class _YtdlpLogger:
     """
     Routes yt-dlp's own messages into the logging module, so they reach the log
@@ -542,19 +582,19 @@ class _YtdlpLogger:
         # yt-dlp sends ordinary screen output here too; only the lines it marks
         # itself are real debug detail.
         if msg.startswith('[debug] '):
-            logger.debug(msg)
+            logger.debug(plain(msg))
         else:
-            logger.info(msg)
+            logger.info(plain(msg))
 
     def info(self, msg):
-        logger.info(msg)
+        logger.info(plain(msg))
 
     def warning(self, msg):
-        logger.info(f"[yt-dlp warning] {msg}")
+        logger.info(f"[yt-dlp warning] {plain(msg)}")
 
     def error(self, msg):
         # YTPL logs the failure itself, with the same text, right after.
-        logger.info(f"[yt-dlp error] {msg}")
+        logger.info(f"[yt-dlp error] {plain(msg)}")
 
 
 def _download_progress(status):
@@ -776,7 +816,61 @@ def detect_silence_timestamps(audio_path, duration, noise_tol=DEFAULT_NOISE,
     return cuts
 
 
-def download_audio(url, verbose=None, remote_components=None):
+def parse_cookie_browser(spec):
+    """
+    Read a --cookies-from-browser value into the tuple yt-dlp wants.
+
+    Accepts 'chrome' or 'chrome:Profile 2'. yt-dlp's keyring and container
+    suffixes are not offered here; they matter on Linux desktops only.
+    """
+    browser, _, profile = spec.partition(':')
+    browser = browser.strip().lower()
+    if browser not in SUPPORTED_BROWSERS:
+        raise ValueError(f"yt-dlp cannot read cookies from {browser!r}. It knows: "
+                         + ', '.join(sorted(SUPPORTED_BROWSERS)))
+    return (browser, profile.strip() or None, None, None)
+
+
+def jar_is_empty(path):
+    """
+    Whether a cookies.txt file holds no cookies at all - every line a comment or
+    blank. Measured: handing yt-dlp an empty jar is worse than handing it none,
+    because the video that downloaded fine without one answered 403 with it.
+    """
+    try:
+        with io.open(path, 'r', encoding='utf-8', errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    return False
+    except OSError as e:
+        raise ValueError(f"Cookie file cannot be read: {path} ({e})")
+    return True
+
+
+def cookie_opts_from_args(args):
+    """
+    The yt-dlp options that carry cookies, when the run was given any.
+
+    Cookies from a browser signed in to YouTube are what gets a machine past the
+    'confirm you are not a bot' check; see BOT_CHECK_HINT.
+    """
+    opts = {}
+    if getattr(args, 'cookies', None):
+        if not os.path.exists(args.cookies):
+            raise ValueError(f"Cookie file not found: {args.cookies}")
+        if jar_is_empty(args.cookies):
+            raise ValueError(
+                f"{args.cookies} holds no cookies. An empty jar is worse than "
+                "none: a video that downloads fine without one answers 403 with "
+                "it. Export the file again from a browser signed in to YouTube.")
+        opts['cookiefile'] = args.cookies
+    if getattr(args, 'cookies_from_browser', None):
+        opts['cookiesfrombrowser'] = parse_cookie_browser(args.cookies_from_browser)
+    return opts
+
+
+def download_audio(url, verbose=None, remote_components=None, cookies=None):
     """
     Download audio from YouTube video using yt-dlp.
     Returns path to downloaded MP3 file, title, description, duration, chapters, temp_dir_path.
@@ -786,6 +880,8 @@ def download_audio(url, verbose=None, remote_components=None):
                             setup_logging() was given.
         remote_components - components yt-dlp may fetch when it needs one;
                             None uses what --remote-components was given.
+        cookies           - yt-dlp cookie options; None uses what --cookies or
+                            --cookies-from-browser was given.
     """
     ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
     temp_dir_path = tempfile.mkdtemp(prefix=TEMP_PREFIX)
@@ -820,6 +916,13 @@ def download_audio(url, verbose=None, remote_components=None):
     if components:
         ydl_opts['remote_components'] = list(components)
         logger.debug(f"Remote components allowed: {components}")
+
+    # Cookies from a signed-in browser are what answers YouTube's 'confirm you
+    # are not a bot' check.
+    jar = _cookie_opts if cookies is None else cookies
+    if jar:
+        ydl_opts.update(jar)
+        logger.debug(f"Cookies from: {', '.join(sorted(jar))}")
     logger.debug(f"Downloading {url} into {temp_dir_path}")
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -827,7 +930,7 @@ def download_audio(url, verbose=None, remote_components=None):
     except Exception as e:
         # Logged, not printed: this may be one attempt of several, and the
         # caller reports what became of the track.
-        logger.info(f"Download failed for {url}: {e}")
+        logger.info(f"Download failed for {url}: {plain(e)}")
         logger.debug("Download traceback", exc_info=True)
         # The runtime may be what broke (a closed console window takes the
         # subprocesses with it), so probe it again rather than trusting the
@@ -1055,6 +1158,9 @@ def fetch_playlist_entries(url):
         'socket_timeout': 60,
         'retries': 10,
     }
+    # Listing a playlist is a request to YouTube like any other, so it meets the
+    # same bot check and needs the same cookies.
+    ydl_opts.update(_cookie_opts)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
 
@@ -1555,11 +1661,11 @@ def process_playlist(playlist_title, entries, unavailable=0, manual_timestamps=N
 
         if last_error is not None:
             logger.error(f"[{i}/{total}] gave up on {entry['title']} after "
-                         f"{attempts} attempt(s): {last_error}")
-            warn_403_once(last_error)
+                         f"{attempts} attempt(s): {plain(last_error)}")
+            explain_failure(last_error)
             failed.append(entry['title'])
             in_a_row += 1
-            _line(f"[{i}/{total}] {entry['title']} - FAILED: {last_error}")
+            _line(f"[{i}/{total}] {entry['title']} - FAILED: {plain(last_error)}")
             if max_failures and in_a_row >= max_failures:
                 stopped_at = i
                 stop_reason = f"{in_a_row} failures in a row"
@@ -1604,7 +1710,7 @@ def _process_single(url, manual_timestamps=None, mode=MODE_SILENCE, silence_opts
         created = process_youtube_video(url, manual_timestamps, mode, silence_opts)
     except Exception as e:
         _line("download failed - see the log")
-        warn_403_once(e)
+        explain_failure(e)
         raise
     _line(f"{len(created)} file{'s' if len(created) != 1 else ''} saved"
           + (f" to {os.path.dirname(created[0])}/" if created else ""))
@@ -1758,6 +1864,15 @@ def build_parser():
                         "downloads and runs code from that source at run time, so "
                         "it is off by default; 'pip install yt-dlp-ejs' is the "
                         "local alternative. Repeat the flag for several components")
+    g.add_argument('--cookies-from-browser', metavar='BROWSER',
+                   help="read YouTube cookies from a browser on this machine, "
+                        "e.g. 'chrome' or 'chrome:Profile 2'. This is the answer "
+                        "to 'sign in to confirm you are not a bot': the browser "
+                        "must be signed in to YouTube, and Chrome-like browsers "
+                        "lock their cookie database, so close them first")
+    g.add_argument('--cookies', metavar='FILE',
+                   help="read cookies from a cookies.txt file in Netscape format "
+                        "instead, which is what a browser extension exports")
 
     g = p.add_argument_group('silence analysis settings')
     g.add_argument('--noise', default=DEFAULT_NOISE, metavar='dB',
@@ -1858,6 +1973,11 @@ if __name__ == "__main__":
     print_banner()
     log_path = setup_logging(args.log_file, args.verbose)
     _remote_components = args.remote_components or []
+    try:
+        _cookie_opts = cookie_opts_from_args(args)
+    except ValueError as e:
+        logger.error(str(e))
+        exit(2)
     log_environment()
     clean_stale_temp_dirs()
     if log_path:
@@ -1894,9 +2014,9 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         logger.info("\nOperation cancelled by the user")
     except Exception as e:
-        logger.error(f"An error occurred: {e}")
+        logger.error(f"An error occurred: {plain(e)}")
         logger.debug("Traceback", exc_info=True)
-        print(f"\n[ERROR] {e}")
+        print(f"\n[ERROR] {plain(e)}")
         print("Possible fixes:")
         print("  1. Check your internet connection")
         print("  2. Update yt-dlp: pip install -U yt-dlp")

@@ -13,6 +13,9 @@ import pytest
 
 import YTPL
 
+# The escape character that starts every colour code.
+ESC = chr(27)
+
 
 @pytest.fixture
 def clean_logging():
@@ -262,3 +265,27 @@ def test_banner_survives_an_unknown_terminal_size(capsys, monkeypatch):
     YTPL.print_banner()
 
     assert 'YTPL' in capsys.readouterr().out
+
+
+# --- colour codes ----------------------------------------------------------
+
+def test_colour_codes_are_stripped():
+    """
+    yt-dlp colours its 'ERROR:' prefix. A console that reads the codes shows red
+    text; the log file gets them literally, around every single error.
+    """
+    coloured = f'{ESC}[0;31mERROR:{ESC}[0m [youtube] abc: nope'
+    assert YTPL.plain(coloured) == 'ERROR: [youtube] abc: nope'
+    assert YTPL.plain('nothing to strip') == 'nothing to strip'
+    # Errors are passed in as objects, not strings.
+    assert YTPL.plain(RuntimeError('an error object')) == 'an error object'
+
+
+@pytest.mark.parametrize('method', ['debug', 'info', 'warning', 'error'])
+def test_the_bridge_keeps_colour_out_of_the_log(caplog, method):
+    bridge = YTPL._YtdlpLogger()
+    with caplog.at_level(logging.DEBUG):
+        getattr(bridge, method)(f'{ESC}[0;31mERROR:{ESC}[0m 403')
+
+    assert ESC not in caplog.text
+    assert 'ERROR: 403' in caplog.text

@@ -116,6 +116,8 @@ Passing a URL as an argument runs the default mode without any questions.
 | `--no-log-file` | do not write a log file |
 | `-v`, `--verbose` | debug output on the console, and yt-dlp's own |
 | `--remote-components ejs:github` | let yt-dlp fetch the JS challenge solver at run time |
+| `--cookies-from-browser chrome` | read YouTube cookies from a browser on this machine; the answer to "sign in to confirm you're not a bot" |
+| `--cookies FILE` | read cookies from a `cookies.txt` file in Netscape format instead |
 | `--noise 40dB` | how quiet counts as silence (default `-40dB`; the minus sign may be omitted, or use `--noise=-40dB`) |
 | `--min-silence 1.5` | starting pause-length threshold, seconds |
 | `--floor 0.8` | lowest pause-length threshold, seconds |
@@ -338,6 +340,42 @@ Everything a download needs is here.
 Anything missing is named, with what to do about it. Run this first wherever
 downloads fail.
 
+## When YouTube asks you to prove you are not a bot
+
+Seen for real: one machine downloaded a video while another, with a *newer*
+yt-dlp, the solver installed and Node present, failed on the same link. Its log
+said
+
+```
+Unable to download webpage: HTTP Error 429: Too Many Requests
+ERROR: [youtube] VIDEO_ID: Sign in to confirm you're not a bot.
+```
+
+Nothing is wrong with that machine. YouTube counts requests per address, and
+once an address has made too many it stops serving anonymous ones: that follows
+a long playlist run, a shared or mobile network, or a VPN. `--check` will say
+everything is fine, because it is.
+
+Two ways out:
+
+- **Wait.** An hour or two usually clears it, and nothing needs changing.
+- **Hand it cookies** from a browser that is signed in to YouTube:
+
+```bash
+python YTPL.py "https://youtu.be/VIDEO_ID" --cookies-from-browser chrome
+```
+
+Firefox, Edge, Brave, Chromium, Opera, Vivaldi, Whale and Safari work too, and
+a profile can be named: `--cookies-from-browser "chrome:Profile 2"`.
+Chrome-like browsers lock their cookie database while they run, so close the
+browser first. A `cookies.txt` exported by a browser extension works as well,
+via `--cookies`.
+
+The cookies carry the session of whoever is signed in, so use an account you do
+not mind YouTube associating with the downloads. An empty jar is refused, with a
+reason: a file holding only its header line made a video that downloads fine
+with no cookies at all answer 403.
+
 ## When every download fails with HTTP 403
 
 This was seen for real: a 426-track playlist run where every single track
@@ -398,6 +436,11 @@ an external source while the program works, so it is off by default.
   `--remote-components` allows a remote one
 - **Fixed: a wedged `node --version` could hang the whole run.** Node is probed
   once with a timeout, and the run carries on without the runtime if it does
+- **Cookies**: `--cookies-from-browser` and `--cookies` get a rate-limited
+  machine past "sign in to confirm you're not a bot"; the hint on failure says
+  so, and an empty cookie jar is refused rather than silently causing 403s
+- **Colour codes no longer reach the log file**, where yt-dlp's red `ERROR:`
+  prefix read as garbage wrapped around every error
   not answer
 - **No more prompt when there is nothing to cut.** A track without internal
   pauses is the normal case for a single song, the audio is already downloaded
