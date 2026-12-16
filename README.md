@@ -140,7 +140,7 @@ A URL carrying a `list=` parameter points into a playlist. YTPL then offers a
 choice:
 
 ```
-This URL belongs to a playlist: "Essential NewRetroWave Vocal Jams" (426 tracks).
+This URL belongs to a playlist: "Example Playlist" (426 tracks).
   [Enter] - download the whole playlist
   o       - only the video the URL points at
 ```
@@ -161,11 +161,11 @@ it are analysed the same way. Everything lands in one folder named after the
 playlist:
 
 ```
-Essential_NewRetroWave_Vocal_Jams/
-  001-Sun_City_-_Restless_Heart.mp3
-  002-Thought_Beings_-_Sky_High_0001.mp3
-  002-Thought_Beings_-_Sky_High_0002.mp3
-  003-Subject_Sue_-_Details_in_the_Dark.mp3
+Example_Playlist/
+  001-First_Artist_-_Opening_Track.mp3
+  002-Second_Artist_-_A_Longer_One_0001.mp3
+  002-Second_Artist_-_A_Longer_One_0002.mp3
+  003-Third_Artist_-_Closing_Track.mp3
 ```
 
 Each file is numbered by the track's place in the playlist, so the folder sorts
@@ -184,8 +184,8 @@ Before it starts, the run adds up the durations in the listing and says what
 that will cost against the free space:
 
 ```
-426 tracks -> Essential_NewRetroWave_Vocal_Jams/
-About 3.3 GB needed, 113.7 GB free
+426 tracks -> Example_Playlist/
+About 3.3 GB needed, 250.0 GB free
 ```
 
 The rate behind it, 32 KB a second, was measured on real tracks and comes to
@@ -209,12 +209,12 @@ The console keeps one status line plus a line per finished track, and the
 detail goes to the log file:
 
 ```
-Playlist: Essential NewRetroWave Vocal Jams
-426 tracks -> Essential_NewRetroWave_Vocal_Jams/
-About 3.3 GB needed, 113.7 GB free
+Playlist: Example Playlist
+426 tracks -> Example_Playlist/
+About 3.3 GB needed, 250.0 GB free
 Keys: [p] pause   [s] stop after this track   [Ctrl+C] stop now
 
-[3/426] 423 left | downloading: Subject Sue - Details in the Dark
+[3/426] 423 left | downloading: Third Artist - Closing Track
 ```
 
 That last line is written over, not added to, so several hundred tracks do not
@@ -334,8 +334,8 @@ yt-dlp-ejs  installed  ok
 PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
 Node.js     ok
 ffmpeg      9.0.2-essentials_build-www.gyan.dev  ok
-Disk        81.5 GB free here
-Console     cp1251  (titles in other alphabets will print as '?', which is harmless)
+Disk        250.0 GB free here
+Console     cp1252  (titles in other alphabets will print as '?', which is harmless)
 
 Everything a download needs is here.
 ```

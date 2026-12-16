@@ -140,7 +140,7 @@ python YTPL.py "https://youtu.be/VIDEO_ID" -t 0,185,420,735
 предлагает выбор:
 
 ```
-This URL belongs to a playlist: "Essential NewRetroWave Vocal Jams" (426 tracks).
+This URL belongs to a playlist: "Example Playlist" (426 tracks).
   [Enter] - download the whole playlist
   o       - only the video the URL points at
 ```
@@ -161,11 +161,11 @@ This URL belongs to a playlist: "Essential NewRetroWave Vocal Jams" (426 tracks)
 названную по плейлисту:
 
 ```
-Essential_NewRetroWave_Vocal_Jams/
-  001-Sun_City_-_Restless_Heart.mp3
-  002-Thought_Beings_-_Sky_High_0001.mp3
-  002-Thought_Beings_-_Sky_High_0002.mp3
-  003-Subject_Sue_-_Details_in_the_Dark.mp3
+Example_Playlist/
+  001-First_Artist_-_Opening_Track.mp3
+  002-Second_Artist_-_A_Longer_One_0001.mp3
+  002-Second_Artist_-_A_Longer_One_0002.mp3
+  003-Third_Artist_-_Closing_Track.mp3
 ```
 
 Каждый файл пронумерован по месту трека в плейлисте, поэтому папка сортируется
@@ -185,8 +185,8 @@ Essential_NewRetroWave_Vocal_Jams/
 обойдётся, рядом со свободным местом:
 
 ```
-426 tracks -> Essential_NewRetroWave_Vocal_Jams/
-About 3.3 GB needed, 113.7 GB free
+426 tracks -> Example_Playlist/
+About 3.3 GB needed, 250.0 GB free
 ```
 
 Используемая оценка — 32 КБ в секунду — измерена на реальных треках и даёт
@@ -210,12 +210,12 @@ YouTube на каждом извлечении выдаёт другой пле�
 уходят в лог:
 
 ```
-Playlist: Essential NewRetroWave Vocal Jams
-426 tracks -> Essential_NewRetroWave_Vocal_Jams/
-About 3.3 GB needed, 113.7 GB free
+Playlist: Example Playlist
+426 tracks -> Example_Playlist/
+About 3.3 GB needed, 250.0 GB free
 Keys: [p] pause   [s] stop after this track   [Ctrl+C] stop now
 
-[3/426] 423 left | downloading: Subject Sue - Details in the Dark
+[3/426] 423 left | downloading: Third Artist - Closing Track
 ```
 
 Эта строка перерисовывается, а не добавляется, поэтому несколько сотен треков
@@ -332,8 +332,8 @@ yt-dlp-ejs  installed  ok
 PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
 Node.js     ok
 ffmpeg      9.0.2-essentials_build-www.gyan.dev  ok
-Disk        81.5 GB free here
-Console     cp1251  (titles in other alphabets will print as '?', which is harmless)
+Disk        250.0 GB free here
+Console     cp1252  (titles in other alphabets will print as '?', which is harmless)
 
 Everything a download needs is here.
 ```
