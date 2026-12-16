@@ -68,6 +68,10 @@ _remote_components = []
 # yt-dlp options carrying cookies; set from --cookies / --cookies-from-browser.
 _cookie_opts = {}
 
+# YouTube client to extract with; set from --player-client. Empty lets yt-dlp
+# choose, which it does well until YouTube starts asking for a bot check.
+_player_client = None
+
 # ffmpeg and node speak UTF-8. Decoding them with the system code page
 # instead - which is what text=True does - raises on the first byte it cannot
 # map: a track with a Korean title made ffmpeg print one, and the exception
@@ -135,6 +139,12 @@ DEFAULT_SLEEP = 5.0
 # 'sleep' preset uses.
 SLEEP_REQUESTS = 0.75
 
+# The client yt-dlp's own PO Token Guide recommends pairing with a token
+# provider. Left to yt-dlp by default: it picks clients that need no token at
+# all, which works until the address is asked to prove it is not a bot. Then
+# this is what makes an installed provider count for something.
+POT_CLIENT = 'mweb'
+
 # Advice already given on the console this run. A run that fails four hundred
 # times should say each piece of advice once, not four hundred times.
 _hints_shown = set()
@@ -165,7 +175,8 @@ BOT_CHECK_HINT = (
     "follows a long run, a shared or mobile network, or a VPN. In order of "
     "preference: wait an hour or two; raise --sleep so the next run paces "
     "itself; install a PO token provider plugin, which answers the check with "
-    "no account at all ('pip install bgutil-ytdlp-pot-provider'); or, last, "
+    "no account at all ('pip install bgutil-ytdlp-pot-provider', then run with "
+    f"--player-client {POT_CLIENT}); or, last, "
     "pass cookies with --cookies-from-browser. Cookies carry a real session, "
     "and YouTube's own documentation warns that an account used this way can "
     "be banned, so prefer the options above it."
@@ -916,7 +927,8 @@ def cookie_opts_from_args(args):
     return opts
 
 
-def download_audio(url, verbose=None, remote_components=None, cookies=None):
+def download_audio(url, verbose=None, remote_components=None, cookies=None,
+                   player_client=None):
     """
     Download audio from YouTube video using yt-dlp.
     Returns path to downloaded MP3 file, title, description, duration, chapters, temp_dir_path.
@@ -928,6 +940,9 @@ def download_audio(url, verbose=None, remote_components=None, cookies=None):
                             None uses what --remote-components was given.
         cookies           - yt-dlp cookie options; None uses what --cookies or
                             --cookies-from-browser was given.
+        player_client     - YouTube client to extract with; None uses what
+                            --player-client was given, and an empty value
+                            leaves the choice to yt-dlp.
     """
     ffmpeg_path = imageio_ffmpeg.get_ffmpeg_exe()
     temp_dir_path = tempfile.mkdtemp(prefix=TEMP_PREFIX)
@@ -972,6 +987,11 @@ def download_audio(url, verbose=None, remote_components=None, cookies=None):
     if jar:
         ydl_opts.update(jar)
         logger.debug(f"Cookies from: {', '.join(sorted(jar))}")
+
+    client = _player_client if player_client is None else player_client
+    if client:
+        ydl_opts['extractor_args'] = {'youtube': {'player_client': [client]}}
+        logger.debug(f"YouTube client: {client}")
     logger.debug(f"Downloading {url} into {temp_dir_path}")
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -1946,6 +1966,12 @@ def build_parser():
                         "downloads and runs code from that source at run time, so "
                         "it is off by default; 'pip install yt-dlp-ejs' is the "
                         "local alternative. Repeat the flag for several components")
+    g.add_argument('--player-client', metavar='CLIENT',
+                   help="extract with this YouTube client instead of letting "
+                        f"yt-dlp choose. '{POT_CLIENT}' is the one yt-dlp "
+                        "recommends pairing with a PO token provider plugin, "
+                        "and is what puts an installed provider to work against "
+                        "a bot check")
     g.add_argument('--cookies-from-browser', metavar='BROWSER',
                    help="read YouTube cookies from a browser on this machine, "
                         "e.g. 'chrome' or 'chrome:Profile 2'. This is the answer "
@@ -2055,6 +2081,7 @@ if __name__ == "__main__":
     print_banner()
     log_path = setup_logging(args.log_file, args.verbose)
     _remote_components = args.remote_components or []
+    _player_client = args.player_client
     try:
         _cookie_opts = cookie_opts_from_args(args)
     except ValueError as e:

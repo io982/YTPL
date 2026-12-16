@@ -117,6 +117,7 @@ Passing a URL as an argument runs the default mode without any questions.
 | `--no-log-file` | do not write a log file |
 | `-v`, `--verbose` | debug output on the console, and yt-dlp's own |
 | `--remote-components ejs:github` | let yt-dlp fetch the JS challenge solver at run time |
+| `--player-client mweb` | extract with this YouTube client instead of letting yt-dlp choose; `mweb` is what puts an installed PO token provider to work |
 | `--cookies-from-browser chrome` | read YouTube cookies from a browser on this machine; the answer to "sign in to confirm you're not a bot" |
 | `--cookies FILE` | read cookies from a `cookies.txt` file in Netscape format instead |
 | `--noise 40dB` | how quiet counts as silence (default `-40dB`; the minus sign may be omitted, or use `--noise=-40dB`) |
@@ -330,7 +331,7 @@ python YTPL.py --check
 Python      3.13.1  on Windows-10-10.0.19045-SP0
 yt-dlp      2026.12.12  ok
 yt-dlp-ejs  installed  ok
-PO tokens   no provider plugin (optional; it answers a bot check without an account - see the README)
+PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
 Node.js     ok
 ffmpeg      9.0.2-essentials_build-www.gyan.dev  ok
 Disk        81.5 GB free here
@@ -377,19 +378,53 @@ hours to download. It is the cheapest insurance here.
 
 **3. Install a PO token provider plugin.** A proof-of-origin token is what the
 check actually wants, and a provider generates one **with no account and no
-cookies at all**:
+cookies at all**. This was set up and verified end to end; it takes two parts.
+
+The plugin, which hands tokens to yt-dlp:
 
 ```bash
 pip install bgutil-ytdlp-pot-provider
 ```
 
-It is a yt-dlp plugin, so YTPL needs no flag for it: yt-dlp finds it by itself,
-and `python YTPL.py --check` reports it under `PO tokens`. The provider also
-needs its generator - a small Node server or the bundled script - so follow
-[its own README](https://github.com/Brainicism/bgutil-ytdlp-pot-provider); yt-dlp's
+And the generator that makes them, which is Node, not Python. Node 22 or newer
+is needed - the same Node the challenge solver already uses. Clone it to the
+default location, where the plugin looks without being told:
+
+```bash
+git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+cd ~/bgutil-ytdlp-pot-provider/server && npm ci && npx tsc
+```
+
+Match the branch to the plugin version `pip` installed. `--check` then reports
+what yt-dlp can see:
+
+```
+PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
+```
+
+**That line alone does not mean a token is ever used.** By default yt-dlp picks
+clients that need none, so the provider sits idle. To put it to work, name the
+client yt-dlp recommends pairing with it:
+
+```bash
+python YTPL.py "https://youtu.be/VIDEO_ID" --player-client mweb
+```
+
+With `-v`, a run that really used one says so:
+
+```
+[youtube] [pot:bgutil:script-node] Generating a gvs PO Token for mweb client via bgutil script
+[debug] [youtube] VIDEO_ID: Retrieved a gvs PO Token for mweb client
+```
+
+There is also an HTTP-server mode, which is faster when many tokens are needed;
+see [the provider's README](https://github.com/Brainicism/bgutil-ytdlp-pot-provider).
+Without it you will see one warning per download that `127.0.0.1:4416` could not
+be reached - harmless, and it goes to the log rather than the console: the
+script mode is tried next and works. yt-dlp's
 [PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) explains what
 the tokens are. Note that a token does not lift an address-level block, so this
-is a fix for the check, not for a hard rate limit.
+fixes the check, not a hard rate limit.
 
 **4. Cookies, as a last resort.**
 
@@ -492,7 +527,9 @@ an external source while the program works, so it is off by default.
   is what keeps a long playlist under YouTube's ~300 videos an hour for a guest
   session. The wait is shown and answers `p` and `s` like anything else
 - **`--check` reports PO token provider plugins**, which answer a bot check with
-  no account involved
+  no account involved, and `--player-client mweb` is what actually puts one to
+  work - by default yt-dlp chooses clients that need no token, so an installed
+  provider would otherwise sit idle
   not answer
 - **No more prompt when there is nothing to cut.** A track without internal
   pauses is the normal case for a single song, the audio is already downloaded

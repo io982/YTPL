@@ -430,24 +430,39 @@ def test_the_cookie_flags_exist():
 # makes it the one fix for a rate-limited address that costs nothing in
 # privacy. --check reports it so it does not have to be guessed at.
 
-def _registry():
+@pytest.fixture
+def fake_registry(monkeypatch):
+    """
+    A provider registry whose contents survive the call.
+
+    po_token_providers() asks yt-dlp to load its plugins first, and that
+    repopulates the real registry - which undid a plain monkeypatch the moment a
+    provider was installed here for real. Found that way, not by reading.
+    """
+    import yt_dlp.plugins
     from yt_dlp.extractor.youtube.pot._registry import _pot_providers
-    return _pot_providers
+
+    monkeypatch.setattr(yt_dlp.plugins, 'load_all_plugins', lambda: None)
+
+    def _hold(names):
+        monkeypatch.setattr(_pot_providers, 'value',
+                            {name: object() for name in names})
+
+    return _hold
 
 
-def test_providers_are_listed_when_a_plugin_is_installed(monkeypatch):
-    monkeypatch.setattr(_registry(), 'value', {'BgUtilHTTP': object(),
-                                               'BgUtilScript': object()})
+def test_providers_are_listed_when_a_plugin_is_installed(fake_registry):
+    fake_registry(['BgUtilScript', 'BgUtilHTTP'])
 
     assert YTPL.po_token_providers() == ['BgUtilHTTP', 'BgUtilScript']
 
 
-def test_no_providers_is_an_empty_list_not_a_failure(monkeypatch):
+def test_no_providers_is_an_empty_list_not_a_failure(fake_registry):
     """
     Told apart from 'cannot tell', because the two deserve different words: one
     is something to install, the other is nothing to act on.
     """
-    monkeypatch.setattr(_registry(), 'value', {})
+    fake_registry([])
 
     assert YTPL.po_token_providers() == []
 
@@ -468,7 +483,7 @@ def test_a_registry_that_moved_is_reported_as_unknown(monkeypatch):
 
 
 def test_check_reports_an_installed_provider(monkeypatch, capsys):
-    monkeypatch.setattr(_registry(), 'value', {'BgUtilScript': object()})
+    monkeypatch.setattr(YTPL, 'po_token_providers', lambda: ['BgUtilScript'])
     monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
 
     YTPL.check_environment()
@@ -481,10 +496,65 @@ def test_a_missing_provider_does_not_fail_the_check(monkeypatch, capsys):
     Optional, so it is reported and then not held against the machine: most
     videos download without one.
     """
-    monkeypatch.setattr(_registry(), 'value', {})
+    monkeypatch.setattr(YTPL, 'po_token_providers', lambda: [])
     monkeypatch.setattr(YTPL, 'node_is_usable', lambda *a, **k: True)
 
     assert YTPL.check_environment() is True
     out = capsys.readouterr().out
     assert 'PO tokens   no provider plugin' in out
     assert 'Everything a download needs is here' in out
+
+
+# --- the YouTube client ----------------------------------------------------
+
+def test_no_client_is_chosen_unless_asked(captured_opts, monkeypatch):
+    """
+    yt-dlp picks clients that need no PO token at all, and does it well. The
+    choice is only worth taking away from it once YouTube starts asking.
+    """
+    monkeypatch.setattr(YTPL, '_node_checked', True)
+
+    with pytest.raises(Exception):
+        YTPL.download_audio('https://example.invalid/watch?v=x', player_client='')
+
+    assert 'extractor_args' not in captured_opts
+
+
+def test_the_player_client_reaches_ytdlp(captured_opts, monkeypatch):
+    """
+    Verified live as well: with the client set, the log shows the bgutil script
+    generating a gvs PO Token, which never happens on the default clients.
+    """
+    monkeypatch.setattr(YTPL, '_node_checked', True)
+
+    with pytest.raises(Exception):
+        YTPL.download_audio('https://example.invalid/watch?v=x',
+                            player_client=YTPL.POT_CLIENT)
+
+    assert captured_opts['extractor_args'] == {
+        'youtube': {'player_client': [YTPL.POT_CLIENT]}}
+
+
+def test_the_client_falls_back_to_the_run_wide_choice(captured_opts, monkeypatch):
+    monkeypatch.setattr(YTPL, '_node_checked', True)
+    monkeypatch.setattr(YTPL, '_player_client', 'tv')
+
+    with pytest.raises(Exception):
+        YTPL.download_audio('https://example.invalid/watch?v=x')
+
+    assert captured_opts['extractor_args'] == {'youtube': {'player_client': ['tv']}}
+
+
+def test_the_player_client_flag_exists():
+    assert YTPL.build_parser().parse_args([]).player_client is None
+    args = YTPL.build_parser().parse_args(['--player-client', 'mweb'])
+    assert args.player_client == 'mweb'
+
+
+def test_the_bot_check_hint_names_the_client():
+    """
+    A provider plugin that is installed but never asked for a token is no help,
+    so the advice has to carry both halves.
+    """
+    assert 'pot-provider' in YTPL.BOT_CHECK_HINT
+    assert f'--player-client {YTPL.POT_CLIENT}' in YTPL.BOT_CHECK_HINT

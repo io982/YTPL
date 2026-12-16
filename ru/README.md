@@ -117,6 +117,7 @@ python YTPL.py "https://www.youtube.com/watch?v=VIDEO_ID"
 | `--no-log-file` | не писать лог-файл |
 | `-v`, `--verbose` | отладочный вывод в консоль, включая собственный у yt-dlp |
 | `--remote-components ejs:github` | разрешить yt-dlp скачать решатель JS-челленджа на ходу |
+| `--player-client mweb` | извлекать этим клиентом YouTube вместо выбора yt-dlp; `mweb` — то, что заставляет работать установленный поставщик PO-токенов |
 | `--cookies-from-browser chrome` | взять куки YouTube из браузера на этой машине; это ответ на «sign in to confirm you're not a bot» |
 | `--cookies FILE` | взять куки из файла `cookies.txt` в формате Netscape |
 | `--noise 40dB` | насколько тихо считается тишиной (по умолчанию `-40dB`; минус можно опустить либо писать слитно: `--noise=-40dB`) |
@@ -328,7 +329,7 @@ python YTPL.py --check
 Python      3.13.1  on Windows-10-10.0.19045-SP0
 yt-dlp      2026.12.12  ok
 yt-dlp-ejs  installed  ok
-PO tokens   no provider plugin (optional; it answers a bot check without an account - see the README)
+PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
 Node.js     ok
 ffmpeg      9.0.2-essentials_build-www.gyan.dev  ok
 Disk        81.5 GB free here
@@ -375,18 +376,51 @@ python YTPL.py "PLAYLIST_URL" --playlist --sleep 10
 
 **3. Поставить плагин-поставщик PO-токенов.** Proof-of-origin токен — это
 ровно то, чего проверка и хочет, а поставщик выдаёт его **без аккаунта и без
-каких-либо куки**:
+каких-либо куки**. Это было поставлено и проверено до конца; частей две.
+
+Плагин, который отдаёт токены в yt-dlp:
 
 ```bash
 pip install bgutil-ytdlp-pot-provider
 ```
 
-Это плагин самого yt-dlp, поэтому YTPL не нужен для него отдельный флаг: yt-dlp
-находит его сам, а `python YTPL.py --check` показывает его в строке
-`PO tokens`. Поставщику нужен ещё генератор — небольшой Node-сервер или
-вложенный скрипт, — так что смотрите
-[его README](https://github.com/Brainicism/bgutil-ytdlp-pot-provider);
-что такое сами токены, объясняет
+И генератор, который их делает, — он на Node, не на Python. Нужен Node 22 или
+новее, тот самый, которым уже пользуется решатель челленджа. Клонировать в
+место по умолчанию, где плагин ищет его без подсказок:
+
+```bash
+git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+cd ~/bgutil-ytdlp-pot-provider/server && npm ci && npx tsc
+```
+
+Ветку берите под ту версию плагина, которую поставил `pip`. После этого
+`--check` показывает, что видит yt-dlp:
+
+```
+PO tokens   BgUtilHTTP, BgUtilScriptDeno, BgUtilScriptNode  ok
+```
+
+**Сама по себе эта строка не значит, что токен хоть раз используется.** По
+умолчанию yt-dlp выбирает клиенты, которым он не нужен, и поставщик просто
+простаивает. Чтобы он заработал, назовите клиент, который yt-dlp рекомендует с
+ним в паре:
+
+```bash
+python YTPL.py "https://youtu.be/VIDEO_ID" --player-client mweb
+```
+
+С `-v` прогон, который токен действительно взял, так и пишет:
+
+```
+[youtube] [pot:bgutil:script-node] Generating a gvs PO Token for mweb client via bgutil script
+[debug] [youtube] VIDEO_ID: Retrieved a gvs PO Token for mweb client
+```
+
+Есть ещё режим HTTP-сервера — он быстрее, когда токенов нужно много; смотрите
+[README поставщика](https://github.com/Brainicism/bgutil-ytdlp-pot-provider).
+Без него на каждую загрузку будет одно предупреждение, что `127.0.0.1:4416`
+недоступен, — безобидное, и уходит оно в лог, а не на консоль: следом
+пробуется скриптовый режим и срабатывает. Что такое сами токены, объясняет
 [PO Token Guide](https://github.com/yt-dlp/yt-dlp/wiki/PO-Token-Guide) в вики
 yt-dlp. Учтите: токен не снимает блокировку на уровне адреса — это лекарство от
 проверки, а не от жёсткого лимита запросов.
@@ -493,7 +527,9 @@ pip install -r requirements.txt --upgrade
   5 — это то, что держит длинный плейлист в пределах примерно 300 видео в час
   для гостевой сессии. Ожидание видно на экране и отвечает на `p` и `s`
 - **`--check` показывает плагины-поставщики PO-токенов**, которые проходят
-  бот-проверку вообще без аккаунта
+  бот-проверку вообще без аккаунта, а `--player-client mweb` — то, что реально
+  пускает их в дело: по умолчанию yt-dlp выбирает клиенты, которым токен не
+  нужен, и установленный поставщик иначе простаивал бы
 - **Убран вопрос, когда резать нечего.** Трек без внутренних пауз — обычное
   дело для песни, аудио к этому моменту уже скачано, а сам вопрос ронял прогон
   при stdin в EOF (и задавался бы 426 раз на плейлисте)
